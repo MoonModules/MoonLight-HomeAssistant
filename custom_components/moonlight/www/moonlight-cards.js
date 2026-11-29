@@ -204,6 +204,21 @@ function paintKnob(wrap, input) {
   if (cell) cell.outerHTML = readout(input.value);
 }
 
+// A release outside the slider never reaches the element. The window hears it,
+// so _gesture clears and the next document can repaint the card.
+function holdWhileDown(element, hold) {
+  element.addEventListener("pointerdown", () => {
+    hold(true);
+    const release = () => {
+      hold(false);
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", release);
+    };
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", release);
+  });
+}
+
 function bindKnob(wrap, input, onCommit, hold) {
   const commit = () => onCommit(Number(input.value));
   wrap.addEventListener("pointerdown", (event) => {
@@ -574,9 +589,7 @@ class MoonLightBasicCard extends MoonLightCard {
     });
     const slider = root.querySelector(".slider");
     const level = root.querySelector(".level");
-    slider.addEventListener("pointerdown", () => this._hold(true));
-    slider.addEventListener("pointerup", () => this._hold(false));
-    slider.addEventListener("pointercancel", () => this._hold(false));
+    holdWhileDown(slider, (active) => this._hold(active));
     slider.addEventListener("input", () => {
       level.textContent = slider.value;
     });
@@ -586,6 +599,8 @@ class MoonLightBasicCard extends MoonLightCard {
       else hass.callService("light", "turn_on", { entity_id: entity, brightness: value });
     });
     const search = root.querySelector(".search");
+    search.addEventListener("focus", () => this._hold(true));
+    search.addEventListener("blur", () => this._hold(false));
     search.addEventListener("input", () => {
       this._query = search.value;
       this._render();
@@ -733,9 +748,7 @@ class MoonLightProCard extends MoonLightCard {
       bindKnob(input.parentElement.querySelector(".knob"), input, commit, (active) => this._hold(active));
     });
     root.querySelectorAll("[data-fader]").forEach((input) => {
-      input.addEventListener("pointerdown", () => this._hold(true));
-      input.addEventListener("pointerup", () => this._hold(false));
-      input.addEventListener("pointercancel", () => this._hold(false));
+      holdWhileDown(input, (active) => this._hold(active));
       input.addEventListener("input", () => {
         const cell = input.parentElement.querySelector(".seg-readout");
         if (cell) cell.outerHTML = readout(input.value);
@@ -759,15 +772,22 @@ function finite(value, fallback) {
 }
 
 // The Effects device is the sibling of the light's Control device. The identifier is `{mac}_Effects`.
+// A side-nav device is a child of the endpoint. Home Assistant links that child with parent_device_id
+// and leaves via_device_id empty. via_device_id is the same link on an older Home Assistant.
+function parentDeviceId(device) {
+  if (!device) return "";
+  return device.parent_device_id || device.via_device_id || "";
+}
+
 function effectsDeviceId(hass, controlDeviceId) {
   const devices = hass.devices || {};
   const control = devices[controlDeviceId];
-  if (!control || !control.via_device_id) return null;
-  const parent = control.via_device_id;
+  const parent = parentDeviceId(control);
+  if (!parent) return null;
   const ident = (control.identifiers || []).find((pair) => pair && pair[0] === "moonlight");
   const mac = ident ? String(ident[1]).replace(/_Control$/, "") : "";
   const want = mac ? `${mac}_Effects` : "";
-  const siblings = Object.keys(devices).filter((id) => devices[id] && devices[id].via_device_id === parent);
+  const siblings = Object.keys(devices).filter((id) => parentDeviceId(devices[id]) === parent);
   const byId = want
     ? siblings.find((id) =>
         (devices[id].identifiers || []).some((pair) => pair && pair[0] === "moonlight" && pair[1] === want),
@@ -1004,6 +1024,25 @@ function escapeText(value) {
     .replace(/>/g, "&gt;");
 }
 
+// The first press arms the button. The second press runs the action. Three seconds of quiet disarms it.
+function armPress(button, label, action) {
+  button.addEventListener("click", () => {
+    if (button.dataset.armed !== "1") {
+      button.dataset.armed = "1";
+      button.textContent = "Confirm";
+      button.classList.add("armed");
+      window.setTimeout(() => {
+        if (!button.isConnected) return;
+        button.dataset.armed = "";
+        button.textContent = label;
+        button.classList.remove("armed");
+      }, 3000);
+      return;
+    }
+    action();
+  });
+}
+
 function escapeAttr(value) {
   return escapeText(value).replace(/"/g, "&quot;");
 }
@@ -1100,7 +1139,9 @@ class MoonLightEffectsCard extends MoonLightCard {
     strip.addEventListener("scroll", placeArrows, { passive: true });
     earlier.addEventListener("click", () => strip.scrollBy({ left: -strip.clientWidth * 0.8, behavior: "smooth" }));
     later.addEventListener("click", () => strip.scrollBy({ left: strip.clientWidth * 0.8, behavior: "smooth" }));
-    if (typeof ResizeObserver === "function") new ResizeObserver(placeArrows).observe(strip);
+    if (this._tabObserver) this._tabObserver.disconnect();
+    this._tabObserver = typeof ResizeObserver === "function" ? new ResizeObserver(placeArrows) : null;
+    if (this._tabObserver) this._tabObserver.observe(strip);
     placeArrows();
     root.querySelectorAll("[data-layer]").forEach((button) => {
       button.addEventListener("click", () => {
@@ -1130,8 +1171,11 @@ class MoonLightEffectsCard extends MoonLightCard {
       });
     });
     root.querySelectorAll("[data-filter]").forEach((input) => {
+      input.addEventListener("focus", () => this._hold(true));
+      input.addEventListener("blur", () => this._hold(false));
       input.addEventListener("input", () => {
         const menu = input.parentElement.querySelector("select");
+        if (!menu) return;
         const query = input.value.trim().toLowerCase();
         let first = "";
         [...menu.options].forEach((option) => {
@@ -1153,19 +1197,7 @@ class MoonLightEffectsCard extends MoonLightCard {
       });
     });
     root.querySelectorAll("[data-clear]").forEach((button) => {
-      button.addEventListener("click", () => {
-        if (button.dataset.armed !== "1") {
-          button.dataset.armed = "1";
-          button.textContent = "Confirm";
-          button.classList.add("armed");
-          window.setTimeout(() => {
-            if (!button.isConnected) return;
-            button.dataset.armed = "";
-            button.textContent = "Clear";
-            button.classList.remove("armed");
-          }, 3000);
-          return;
-        }
+      armPress(button, "Clear", () => {
         hass.callService("moonlight", "clear_children", { device_id: effectsId, module: button.dataset.clear });
       });
     });
@@ -1181,23 +1213,8 @@ class MoonLightEffectsCard extends MoonLightCard {
       });
     });
     root.querySelectorAll("[data-remove]").forEach((button) => {
-      button.addEventListener("click", () => {
-        if (button.dataset.armed !== "1") {
-          button.dataset.armed = "1";
-          button.textContent = "Confirm";
-          button.classList.add("armed");
-          window.setTimeout(() => {
-            if (!button.isConnected) return;
-            button.dataset.armed = "";
-            button.textContent = "Delete";
-            button.classList.remove("armed");
-          }, 3000);
-          return;
-        }
-        hass.callService("moonlight", "remove_module", {
-          device_id: effectsId,
-          module: button.dataset.remove,
-        });
+      armPress(button, "Delete", () => {
+        hass.callService("moonlight", "remove_module", { device_id: effectsId, module: button.dataset.remove });
       });
     });
     root.querySelectorAll("[data-switch-entity]").forEach((button) => {
@@ -1209,9 +1226,7 @@ class MoonLightEffectsCard extends MoonLightCard {
       });
     });
     root.querySelectorAll("[data-number]").forEach((input) => {
-      input.addEventListener("pointerdown", () => this._hold(true));
-      input.addEventListener("pointerup", () => this._hold(false));
-      input.addEventListener("pointercancel", () => this._hold(false));
+      holdWhileDown(input, (active) => this._hold(active));
       input.addEventListener("input", () => {
         const level = input.parentElement.querySelector(".level");
         if (level) level.textContent = input.value;
@@ -1226,13 +1241,17 @@ class MoonLightEffectsCard extends MoonLightCard {
       });
     });
     root.querySelectorAll("[data-text]").forEach((input) => {
-      input.addEventListener("focus", () => this._hold(true));
+      input.addEventListener("focus", () => {
+        this._hold(true);
+        input.dataset.origin = input.value;
+      });
       input.addEventListener("input", () => {
         if (input.tagName !== "TEXTAREA") return;
         input.rows = Math.min(12, Math.max(3, input.value.split("\n").length));
       });
       input.addEventListener("blur", () => {
         this._hold(false);
+        if (input.value === input.dataset.origin) return;
         hass.callService("text", "set_value", { entity_id: input.dataset.text, value: input.value });
       });
     });
@@ -1249,7 +1268,7 @@ if (!customElements.get(PRO)) customElements.define(PRO, MoonLightProCard);
 if (!customElements.get(EFFECTS)) customElements.define(EFFECTS, MoonLightEffectsCard);
 
 window.customCards = window.customCards || [];
-window.customCards.push(
+for (const card of [
   {
     type: BASIC,
     name: "MoonLight Basic",
@@ -1268,4 +1287,6 @@ window.customCards.push(
     preview: true,
     description: "The Effects page: one tab per layer. The open layer holds its effects.",
   },
-);
+]) {
+  if (!window.customCards.some((item) => item.type === card.type)) window.customCards.push(card);
+}

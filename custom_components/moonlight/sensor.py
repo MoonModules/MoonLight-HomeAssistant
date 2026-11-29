@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import SIGNAL_STRENGTH_DECIBELS_MILLIWATT, EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -28,8 +28,24 @@ async def async_setup_entry(
     """Set up a sensor for every read-only control, and the effect-type catalog."""
     await async_setup_control_platform("sensor", MoonLightSensor)(hass, entry, async_add_entities)
     coordinator = entry.runtime_data
-    if coordinator.section_enabled("Effects") and coordinator.module("Effects") is not None:
-        async_add_entities([MoonLightEffectTypes(coordinator)])
+    catalog: MoonLightEffectTypes | None = None
+
+    @callback
+    def _sync_catalog() -> None:
+        """The card reads this sensor. It exists while the Effects module does."""
+        nonlocal catalog
+        wanted = coordinator.section_enabled("Effects") and coordinator.module("Effects") is not None
+        if not wanted:
+            if catalog is not None:
+                catalog.async_remove()
+                catalog = None
+            return
+        if catalog is None:
+            catalog = MoonLightEffectTypes(coordinator)
+            async_add_entities([catalog])
+
+    entry.async_on_unload(coordinator.async_add_listener(_sync_catalog))
+    _sync_catalog()
 
 
 class MoonLightSensor(MoonLightEntity, SensorEntity):

@@ -108,6 +108,8 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
         self._held: dict[tuple[str, str], tuple[Any, Any, float]] = {}
         # Effect, modifier and layer types from GET /api/types. Empty until that read succeeds.
         self.catalog: tuple[dict[str, str], ...] = ()
+        # False until GET /api/types has answered. A failure is tried again on the next socket connection.
+        self._catalog_loaded = False
         # Control defaults keyed by factory type. A reset writes one of these values.
         self.defaults: dict[str, dict[str, Any]] = {}
 
@@ -134,9 +136,7 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
                 ctype,
             )
         self.mac = dr.format_mac(system["mac"])
-        loaded = await self._async_load_catalog()
-        if loaded:
-            self.catalog = loaded
+        await self._async_load_catalog()
         return MoonLightData(
             system=system,
             modules=modules,
@@ -271,8 +271,12 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
         await self.client.async_patch_state(document)
         await self.async_refresh_tree()
 
-    async def _async_load_catalog(self) -> tuple[dict[str, str], ...]:
-        """Effect, modifier and layer types. A device without `/api/types` leaves the previous list."""
+    async def _async_load_catalog(self) -> None:
+        """Effect, modifier and layer types. A failed read keeps the previous list.
+
+        An answer, including one with no effect types, replaces the list. The next
+        socket connection tries again only when this read has never succeeded.
+        """
         try:
             types = await self.client.async_get_types()
         except MoonLightError as err:
@@ -282,7 +286,7 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
                 self.port,
                 err,
             )
-            return ()
+            return
         rows: list[dict[str, str]] = []
         for item in types:
             role = item.get("role")
@@ -313,7 +317,8 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
             if clean:
                 defaults[type_name] = clean
         self.defaults = defaults
-        return tuple(rows)
+        self.catalog = tuple(rows)
+        self._catalog_loaded = True
 
     async def async_refresh_tree(self) -> None:
         """Read the tree again. v7.0.0 answers `{"resync": n}`. Older firmware answers `GET /api/state`."""
@@ -466,6 +471,10 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
                         )
                     self._async_set_connected(True)
                     self._retry_delay = RETRY_MIN_SECONDS
+                    if not self._catalog_loaded:
+                        await self._async_load_catalog()
+                        if self._catalog_loaded:
+                            self.async_set_updated_data(self.data)
                     async for message in ws:
                         if self._stop.is_set():
                             break
