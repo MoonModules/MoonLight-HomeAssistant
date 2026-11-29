@@ -499,13 +499,48 @@ class MoonLightCard extends HTMLElement {
   setConfig(config) {
     this._config = config || {};
     this._html = "";
+    this._devicesLive = null;
+    this._devicesAsked = false;
+    this._askDevices();
   }
 
   set hass(hass) {
+    const devicesChanged = this._hass && hass && hass.devices !== this._hass.devices;
     this._hass = hass;
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+    if (!this._devicesAsked) this._askDevices();
+    // The creation read stands until the registry subscription delivers a new list.
+    if (this._devicesLive && devicesChanged) this._devicesLive = false;
     if (this._gesture) return;
     this._render();
+  }
+
+  // One registry read when the card is created. hass.devices can still be the copy
+  // from before Effects existed. Later updates use the registry subscription.
+  _askDevices() {
+    const hass = this._hass;
+    if (this._devicesAsked || !hass || typeof hass.callWS !== "function") return;
+    this._devicesAsked = true;
+    hass
+      .callWS({ type: "config/device_registry/list" })
+      .then((list) => {
+        if (!Array.isArray(list)) {
+          this._devicesLive = false;
+          this._html = "";
+          if (!this._gesture) this._render();
+          return;
+        }
+        const devices = {};
+        for (const device of list) {
+          if (device && device.id) devices[device.id] = device;
+        }
+        this._devicesLive = devices;
+        this._html = "";
+        if (!this._gesture) this._render();
+      })
+      .catch(() => {
+        this._devicesLive = false;
+      });
   }
 
   getGridOptions() {
@@ -779,8 +814,7 @@ function parentDeviceId(device) {
   return device.parent_device_id || device.via_device_id || "";
 }
 
-function effectsDeviceId(hass, controlDeviceId) {
-  const devices = hass.devices || {};
+function effectsDeviceIdFrom(devices, controlDeviceId) {
   const control = devices[controlDeviceId];
   const parent = parentDeviceId(control);
   if (!parent) return null;
@@ -797,6 +831,13 @@ function effectsDeviceId(hass, controlDeviceId) {
   return (
     siblings.find((id) => (devices[id].name_by_user || devices[id].name) === "Effects") || null
   );
+}
+
+// The registry read at creation is the existence check. hass.devices covers a device added after that.
+function effectsDeviceId(hass, controlDeviceId, live) {
+  const fromLive = live && typeof live === "object" ? effectsDeviceIdFrom(live, controlDeviceId) : null;
+  if (fromLive) return fromLive;
+  return effectsDeviceIdFrom(hass.devices || {}, controlDeviceId);
 }
 
 function entriesOn(hass, deviceId) {
@@ -1070,11 +1111,13 @@ class MoonLightEffectsCard extends MoonLightCard {
     if (!view) return;
     const { hass } = view;
     const root = this.shadowRoot;
-    const effectsId = effectsDeviceId(hass, view.deviceId);
+    const effectsId = effectsDeviceId(hass, view.deviceId, this._devicesLive);
     if (!effectsId) {
-      this._paint(
-        `<style>${STYLE}</style><div class="panel">Effects is off for this MoonLight device. Turn it on in the integration options.</div>`,
-      );
+      const waiting = this._devicesAsked && this._devicesLive == null;
+      const text = waiting
+        ? "Reading the device list."
+        : "Effects is off for this MoonLight device. Turn it on in the integration options.";
+      this._paint(`<style>${STYLE}</style><div class="panel">${text}</div>`);
       return;
     }
     const entries = entriesOn(hass, effectsId);

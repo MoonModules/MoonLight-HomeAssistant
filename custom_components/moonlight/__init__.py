@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, add_extra_js_url
@@ -45,8 +46,11 @@ async def _async_register_cards(hass: HomeAssistant) -> bool:
     if hass.http is None or DATA_EXTRA_MODULE_URL not in hass.data:
         return False
     path = Path(__file__).parent / "www" / "moonlight-cards.js"
+    # The same address stays in the service worker's file cache. A changed file is a new
+    # address, so the next page load fetches that file and leaves every other cached file.
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
     await hass.http.async_register_static_paths([StaticPathConfig(_CARD_URL, str(path), False)])
-    add_extra_js_url(hass, _CARD_URL)
+    add_extra_js_url(hass, f"{_CARD_URL}?v={digest}")
     store[_CARDS] = True
     return True
 

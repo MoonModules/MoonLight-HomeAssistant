@@ -169,6 +169,35 @@ def entity_platform(control: Control) -> str | None:
     return None
 
 
+def merge_uncovered(
+    previous_modules: dict[str, Module],
+    previous_controls: dict[tuple[str, str], Control],
+    modules: dict[str, Module],
+    controls: dict[tuple[str, str], Control],
+    covered: set[str],
+) -> None:
+    """Keep a root the subscription did not name.
+
+    A socket document contains the pages that were named. Replacing the tree with
+    that document would drop Effects when the entry started on Control only, and
+    the card would have nothing to read after Effects is turned on.
+    """
+    for name, module in previous_modules.items():
+        if name in modules:
+            continue
+        root = root_module(previous_modules, name)
+        if root is None or root.name in covered:
+            continue
+        modules[name] = module
+    for key, control in previous_controls.items():
+        if key in controls or control.module not in modules:
+            continue
+        root = root_module(previous_modules, control.module)
+        if root is None or root.name in covered:
+            continue
+        controls[key] = control
+
+
 def root_module(modules: dict[str, Module], name: str) -> Module | None:
     """The side-nav entry that contains this module. Child cards live on that device."""
     current = modules.get(name)

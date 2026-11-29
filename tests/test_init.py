@@ -1,12 +1,19 @@
 """Setup, the socket, and the side-nav devices."""
 
+import hashlib
+from pathlib import Path
+from types import MappingProxyType
+
 import aiohttp
+from custom_components.moonlight import _async_register_cards
 from custom_components.moonlight.const import DOMAIN, HEARTBEAT_SECONDS
+from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, UrlManager
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.helpers import device_registry as dr
+from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from .conftest import HOST, MAC, PORT, mock_device, system
+from .conftest import HOST, MAC, PORT, mock_device, state, system
 
 # The pages past Control. Tests that read those devices pass this as options.
 PIPELINE = {
@@ -47,6 +54,47 @@ async def test_setup_subscribes_and_orders_devices_like_the_nav(hass, aioclient_
     for root in ("Layouts", "Effects", "Drivers", "System"):
         assert registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_{root}"), entry.entry_id) is None
     assert registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_Pulse"), entry.entry_id) is None
+
+
+def _named_pages(*names: str) -> dict:
+    """A socket document that contains only those side-nav roots."""
+    return {"modules": [module for module in state()["modules"] if module["name"] in names]}
+
+
+async def test_a_control_document_keeps_effects_for_when_that_page_is_turned_on(
+    hass, aioclient_mock, moonlight_ws
+) -> None:
+    """A Control-only install still has Effects after the socket document, so the option can show it."""
+    entry = await _setup(hass, aioclient_mock)
+    assert "Effects" in entry.runtime_data.data.modules
+    registry = dr.async_get(hass)
+    assert registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_Effects"), entry.entry_id) is None
+    # A new title reloads the entry. The document must be applied to the tree already held.
+    object.__setattr__(entry, "title", "MM-abcd")
+    moonlight_ws.feed(_named_pages("Control", "Drivers"))
+    await hass.async_block_till_done()
+    assert "Effects" in entry.runtime_data.data.modules
+    assert "Layer" in entry.runtime_data.data.modules
+    assert registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_Effects"), entry.entry_id) is None
+    # The options listener reloads the entry. The coordinator reads the option as it stands.
+    object.__setattr__(entry, "options", MappingProxyType({"show_effects": True}))
+    entry.runtime_data.async_sync_devices()
+    assert registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_Effects"), entry.entry_id) is not None
+    moonlight_ws.feed(_named_pages("Control", "Drivers"))
+    await hass.async_block_till_done()
+    assert "Effects" not in entry.runtime_data.data.modules
+    assert registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_Effects"), entry.entry_id) is None
+
+
+async def test_card_script_stays_cached_at_its_file_hash(hass, aioclient_mock) -> None:
+    """The extra module URL is the file hash, so an unchanged card is the same cached address."""
+    await _setup(hass, aioclient_mock)
+    assert await async_setup_component(hass, "http", {})
+    hass.data[DATA_EXTRA_MODULE_URL] = UrlManager(lambda *_args: None, [])
+    assert await _async_register_cards(hass)
+    path = Path(__file__).parents[1] / "custom_components" / "moonlight" / "www" / "moonlight-cards.js"
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+    assert f"/moonlight/moonlight-cards.js?v={digest}" in hass.data[DATA_EXTRA_MODULE_URL].urls
 
 
 async def test_a_page_appears_when_its_option_is_on(hass, aioclient_mock) -> None:

@@ -11,6 +11,7 @@ from custom_components.moonlight.models import (
     entity_name,
     entity_platform,
     is_destructive,
+    merge_uncovered,
     nav_roots,
     parse_looks,
     parse_tree,
@@ -158,6 +159,28 @@ def test_a_missing_select_value_writes_an_index() -> None:
     waveform.value = None
     assert waveform.value_is_index is True
     assert controls[("Drivers", "palette")].value_is_index is False
+
+
+def test_a_document_keeps_a_page_the_subscription_did_not_name() -> None:
+    """Effects stays when the socket was only asked for Control and Drivers."""
+    parsed = parse_tree(state())
+    assert parsed is not None
+    previous_modules, previous_controls, _, _ = parsed
+    named = {"modules": [module for module in state()["modules"] if module["name"] in {"Control", "Drivers"}]}
+    parsed_named = parse_tree(named)
+    assert parsed_named is not None
+    modules, controls, _, _ = parsed_named
+    merge_uncovered(previous_modules, previous_controls, modules, controls, {"Control", "Drivers"})
+    assert "Effects" in modules
+    assert "Layer" in modules
+    assert ("Pulse", "speed") in controls
+    control_only = {"modules": [module for module in state()["modules"] if module["name"] == "Control"]}
+    parsed_covered = parse_tree(control_only)
+    assert parsed_covered is not None
+    covered, covered_controls, _, _ = parsed_covered
+    merge_uncovered(previous_modules, previous_controls, covered, covered_controls, {"Control", "Effects"})
+    assert "Effects" not in covered
+    assert "Control" in covered
 
 
 def test_factory_reset_and_format_are_destructive() -> None:

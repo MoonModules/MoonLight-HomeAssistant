@@ -57,7 +57,7 @@ The Look select on the Control device applies a look, which is where the web int
 
 ## Lovelace cards
 
-`www/moonlight-cards.js` is the file Home Assistant loads, from `/moonlight/moonlight-cards.js`. Each card is given the Control light. The visual editor is the built-in form. Its entity field is labelled MoonLight light and lists only lights from this integration, one per device. Basic and Pro read that light's device. Effects reads the Effects device of the same endpoint. That device is a child of the endpoint, and the card follows `parent_device_id`. `via_device_id` is the same link on an older Home Assistant. Home Assistant's entity registry does not include the unique id.
+`www/moonlight-cards.js` is the file Home Assistant loads, from `/moonlight/moonlight-cards.js?v=<hash>`. The hash is the file, and that address stays cached until the file changes. Creating a card reads `config/device_registry/list` once, so the Effects lookup is the registry as it is now. Later updates use the registry subscription the frontend already holds. Each card is given the Control light. The visual editor is the built-in form. Its entity field is labelled MoonLight light and lists only lights from this integration, one per device. Basic and Pro read that light's device. Effects reads the Effects device of the same endpoint. That device is a child of the endpoint, and the card follows `parent_device_id`. `via_device_id` is the same link on an older Home Assistant. Home Assistant's entity registry does not include the unique id.
 
 | Surface | How the card finds it | Write |
 |---|---|---|
@@ -90,7 +90,7 @@ The background task reads the version again, then opens `ws://<host>:<port>/ws` 
 
 v6 does not answer a WebSocket ping. The client sets aiohttp's heartbeat only when the version is v7.0.0 or later. There is no timed read of the first frame: cancelling `receive()` marks the socket closed.
 
-A document with `modules` replaces the tree. Entities that appeared are added. Entities whose control disappeared are removed. The Look select is added when the Control card is present and removed when it is not. The Effect types sensor follows the Effects module the same way. A side-nav device whose root disappeared can be deleted from the device registry. The endpoint device cannot.
+A document with `modules` replaces the pages the subscription named. A page the subscription did not name stays, so an entry that started on Control still has Effects when that page is turned on. Entities that appeared are added. Entities whose control disappeared are removed. The Look select is added when the Control card is present and removed when it is not. The Effect types sensor follows the Effects module the same way. A side-nav device whose root disappeared can be deleted from the device registry. The endpoint device cannot.
 
 A `patch` list updates values in place. A patch that names a module or a control the tree does not have reads the tree again: `{"resync": n}` on v7.0.0 and later, `GET /api/state` on older firmware.
 

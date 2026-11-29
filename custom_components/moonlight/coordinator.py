@@ -61,6 +61,7 @@ from .models import (
     control_order,
     entity_platform,
     is_destructive,
+    merge_uncovered,
     nav_roots,
     parse_tree,
     rejection,
@@ -590,7 +591,7 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
         )
 
     def _replace_tree(self, payload: dict[str, Any]) -> None:
-        """Install a full document. An empty document keeps the tree already held."""
+        """Install a document. Pages the subscription did not name stay. An empty document keeps the tree."""
         parsed = parse_tree(payload)
         if parsed is None:
             _LOGGER.error(
@@ -602,6 +603,9 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
             self.async_set_updated_data(self.data)
             return
         modules, controls, looks, unknown = parsed
+        frame = self._subscription_frame()
+        covered = set(frame["subscribe"]) | set(frame.get("only", ()))
+        merge_uncovered(self.data.modules, self.data.controls, modules, controls, covered)
         seen = self.data.unknown_types
         for ctype in sorted(unknown - seen):
             _LOGGER.warning(
