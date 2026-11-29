@@ -1,6 +1,7 @@
 {
   "domain": "moonlight",
   "name": "MoonLight",
+  "after_dependencies": ["http"],
   "categories": ["lighting"],
   "codeowners": ["@ewowi"],
   "config_flow": true,

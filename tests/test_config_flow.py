@@ -17,6 +17,7 @@ async def test_user_creates_an_entry(hass, aioclient_mock) -> None:
     mock_device(aioclient_mock)
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
     assert result["type"] is FlowResultType.FORM
+    assert result["description_placeholders"]["example_http"] == "http://moonlight.local"
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_HOST: HOST, CONF_PORT: PORT}
     )

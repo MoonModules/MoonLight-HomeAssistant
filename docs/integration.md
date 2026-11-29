@@ -102,7 +102,7 @@ A dropped socket sets `connected` false, logs the reason once per outage, and re
 
 | File | Responsibility |
 |---|---|
-| `brand/icon.png` | Momo, the MoonLight icon, from MoonLight's `src/ui/momo.png`. Home Assistant serves it as the integration icon, and as the logo when no separate logo is present |
+| `brand/icon.png` | Momo, the MoonLight icon, from MoonLight's `src/ui/momo.png`, at 256 by 256. Home Assistant serves it as the integration icon, and as the logo when no separate logo is present |
 | `const.py` | Domain, platforms, nav order, timeouts, and `MOONLIGHT_API_VERSION` |
 | `address.py` | What the user typed, as a host and a port |
 | `client.py` | HTTP and the WebSocket |

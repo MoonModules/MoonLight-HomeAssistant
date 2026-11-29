@@ -10,7 +10,7 @@
           "port": "Port"
         },
         "data_description": {
-          "host": "moonlight.local, http://moonlight.local or https://moonlight.local",
+          "host": "{example_name}, {example_http} or {example_https}",
           "port": "Replaces the port from the URL. Blank uses 80, or 443 for https."
         }
       },

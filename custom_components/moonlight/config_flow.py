@@ -39,6 +39,13 @@ from .models import require_mac, supplement_system
 
 _LOGGER = logging.getLogger(__name__)
 
+# Hassfest rejects a URL in a translation. The form substitutes these examples.
+_HOST_EXAMPLES = {
+    "example_name": "moonlight.local",
+    "example_http": "http://moonlight.local",
+    "example_https": "https://moonlight.local",
+}
+
 _SCHEMA = vol.Schema(
     {
         vol.Required(CONF_HOST): str,
@@ -77,7 +84,12 @@ class MoonLightConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(format_mac(system["mac"]))
                 self._abort_if_unique_id_configured(updates=_address(host, port, tls))
                 return await self._async_offer(host, port, tls, system)
-        return self.async_show_form(step_id="user", data_schema=_SCHEMA, errors=errors)
+        return self.async_show_form(
+            step_id="user",
+            data_schema=_SCHEMA,
+            errors=errors,
+            description_placeholders=_HOST_EXAMPLES,
+        )
 
     async def async_step_zeroconf(self, discovery_info: ZeroconfServiceInfo) -> ConfigFlowResult:
         """A device announcing `_http._tcp` with TXT `mm=1`, which every MoonLight board does."""
