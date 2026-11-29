@@ -14,7 +14,12 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import MoonLightConfigEntry, MoonLightCoordinator
-from .entity import MoonLightEntity, async_setup_control_platform, home_assistant_error
+from .entity import (
+    MoonLightEntity,
+    async_drop_entity,
+    async_setup_control_platform,
+    home_assistant_error,
+)
 from .exceptions import MoonLightError
 from .models import Control, Look, preset_name
 
@@ -36,11 +41,11 @@ async def async_setup_entry(
     def _sync_pads() -> None:
         if coordinator.module(_CONTROL) is None:
             for slot in list(pads):
-                pads.pop(slot).async_remove()
+                async_drop_entity(hass, pads.pop(slot))
             return
         wanted = {look.slot for look in coordinator.data.looks}
         for slot in [slot for slot in pads if slot not in wanted]:
-            pads.pop(slot).async_remove()
+            async_drop_entity(hass, pads.pop(slot))
         added: list[MoonLightPadButton] = []
         for slot in sorted(wanted):
             if slot in pads:

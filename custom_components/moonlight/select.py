@@ -12,7 +12,12 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import MoonLightConfigEntry, MoonLightCoordinator
-from .entity import MoonLightEntity, async_setup_control_platform, home_assistant_error
+from .entity import (
+    MoonLightEntity,
+    async_drop_entity,
+    async_setup_control_platform,
+    home_assistant_error,
+)
 from .exceptions import MoonLightError
 from .models import Control
 
@@ -35,7 +40,7 @@ async def async_setup_entry(
         nonlocal look
         if coordinator.module(_CONTROL) is None:
             if look is not None:
-                look.async_remove()
+                async_drop_entity(hass, look)
                 look = None
             return
         if look is None:

@@ -24,13 +24,14 @@ PIPELINE = {
 }
 
 
-async def _setup(hass, aioclient_mock, system_body=None, state_body=None, options=None):
+async def _setup(hass, aioclient_mock, system_body=None, state_body=None, options=None, title="Mock Title"):
     mock_device(aioclient_mock, system_body=system_body, state_body=state_body)
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={CONF_HOST: HOST, CONF_PORT: PORT},
         options=options or {},
         unique_id=MAC,
+        title=title,
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)

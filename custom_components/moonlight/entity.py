@@ -13,6 +13,8 @@ from typing import Any
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -29,6 +31,19 @@ from .models import Control, card_path, entity_name, is_destructive
 
 # Expert and developer controls exist, and they start disabled so the device page stays readable.
 _MODE_USER = 0
+
+
+@callback
+def async_drop_entity(hass: HomeAssistant, entity: Entity) -> None:
+    """Remove an entity whose control left the tree, with its registry entry.
+
+    `Entity.async_remove` is a coroutine, so a callback cannot await it. Removing the
+    registry entry removes the entity and its state, which is how Home Assistant drops an
+    entity that its integration no longer provides. Every entity here has a unique id, so
+    each has a registry entry, including one created disabled.
+    """
+    if entity.registry_entry is not None:
+        er.async_get(hass).async_remove(entity.entity_id)
 
 
 class MoonLightEntity(CoordinatorEntity[MoonLightCoordinator]):
@@ -193,7 +208,7 @@ def async_setup_control_platform(
         def _sync() -> None:
             current = {f"{coordinator.mac}_{item.module}_{item.name}": item for item in coordinator.controls_for(platform)}
             for unique_id in [uid for uid in known if uid not in current]:
-                known.pop(unique_id).async_remove()
+                async_drop_entity(hass, known.pop(unique_id))
             added: list[MoonLightEntity] = []
             for unique_id, control in current.items():
                 if unique_id in known:

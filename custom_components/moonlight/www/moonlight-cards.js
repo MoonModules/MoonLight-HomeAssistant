@@ -595,7 +595,12 @@ class MoonLightBasicCard extends MoonLightCard {
     const query = (this._query || "").toLowerCase();
     const look = lookEntry(entries);
     const looks = look && look.state ? look.state.attributes.options || [] : [];
-    const currentLook = look && look.state ? look.state.state : "";
+    const lookState = look && look.state ? look.state.state : "";
+    const currentLook = lookState === "unknown" || lookState === "unavailable" ? "" : lookState;
+    // The Look select is unknown until a preset is applied. The Effects device names what runs.
+    const effectsId = effectsDeviceId(hass, deviceId, this._devicesLive);
+    const running = effectsId ? runningEffects(entriesOn(hass, effectsId)) : [];
+    const effectName = running.length ? running.join(", ") : currentLook;
     const shown = palettes.filter((name) => name.toLowerCase().includes(query));
     if (!this._paint(`<style>${STYLE}</style>
       <div class="panel">
@@ -614,7 +619,7 @@ class MoonLightBasicCard extends MoonLightCard {
         <div class="list palettes">
           ${shown.map((name) => `<button class="item ${name === effect ? "on" : ""}" data-palette="${escapeAttr(name)}">${escapeText(name)}</button>`).join("")}
         </div>
-        <div class="hd">Effect <span class="now">${escapeText(currentLook)}</span></div>
+        <div class="hd">Effect <span class="now">${escapeText(effectName)}</span></div>
         <div class="looks">
           ${looks.map((name) => `<button class="look ${name === currentLook ? "on" : ""}" data-look="${escapeAttr(name)}">${escapeText(name)}</button>`).join("")}
         </div>
@@ -845,6 +850,23 @@ function entriesOn(hass, deviceId) {
   return Object.keys(entities)
     .filter((id) => entities[id].device_id === deviceId && hass.states[id])
     .map((id) => ({ id, state: hass.states[id] }));
+}
+
+function isOff(controls) {
+  const enabled = controls.find((item) => field(item.entry, "control") === "enabled");
+  return !!enabled && !!enabled.entry.state && enabled.entry.state.state !== "on";
+}
+
+// The effects that run: an enabled effect on an enabled layer. A modifier shapes an effect and is not one.
+function runningEffects(entries) {
+  const names = [];
+  for (const layer of effectLayers(entries)) {
+    if (isOff(layer.controls)) continue;
+    for (const effect of layer.effectList) {
+      if (!isOff(effect.controls) && !/Modifier$/.test(moduleTypeOf(effect.controls))) names.push(effect.name);
+    }
+  }
+  return names;
 }
 
 function labelFrom(state) {
@@ -1139,7 +1161,7 @@ class MoonLightEffectsCard extends MoonLightCard {
       ? layer.effectList
           .map((effect) => {
             const effectControls = effectBody(effect.controls, catalog.defaults);
-            const off = effectControls.enabled && effectControls.enabled.entry.state && effectControls.enabled.entry.state.state !== "on";
+            const off = isOff(effect.controls);
             const replace = replaceMenu(effect.name, moduleTypeOf(effect.controls), catalog.types);
             return `<section class="effect${off ? " off" : ""}">${effectHead(effect.name, effectControls.enabled, effectControls.status, effect.name)}${replace}${effectControls.html}</section>`;
           })
@@ -1149,8 +1171,7 @@ class MoonLightEffectsCard extends MoonLightCard {
     this._rows = Math.max(6, shown);
     const tabs = layers
       .map((item) => {
-        const enabled = item.controls.find((control) => field(control.entry, "control") === "enabled");
-        const off = enabled && enabled.entry.state && enabled.entry.state.state !== "on";
+        const off = isOff(item.controls);
         return `<button class="tab${item.name === active ? " on" : ""}${off ? " off" : ""}" type="button" role="tab" data-layer="${escapeAttr(item.name)}" aria-selected="${item.name === active ? "true" : "false"}">${escapeText(item.name)}</button>`;
       })
       .join("");

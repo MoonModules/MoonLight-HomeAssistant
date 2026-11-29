@@ -58,7 +58,8 @@ def test_the_light_owns_the_first_desk_channel() -> None:
     assert entity_platform(controls[("Control", "fader1")]) is None
     assert entity_platform(controls[("Control", "encoder1")]) is None
     assert entity_platform(controls[("Drivers", "on")]) == "switch"
-    assert entity_name(modules, controls[("Control", "fader2")]) == "3 Fader 2 · Speed"
+    assert entity_name(modules, controls[("Control", "fader2")]) == "3 Fader 2 · Pulse Speed"
+    assert entity_name(modules, controls[("Control", "fader1")]) == "3 Fader 1 · Brightness"
     assert entity_name(modules, controls[("Control", "switch2")]) == "1 Switch 2"
     assert preset_name(1, "Rainbow") == "4 Preset 1 · Rainbow"
     assert controls[("Control", "switch2")].assigned is False

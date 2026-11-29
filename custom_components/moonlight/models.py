@@ -227,13 +227,20 @@ def card_path(modules: dict[str, Module], name: str) -> tuple[str, ...]:
     return tuple(chain)
 
 
-def _target_label(target: str) -> str | None:
-    """`Module.control` as the control's label. `enabled` is named by the module."""
+def _target_label(modules: dict[str, Module], target: str) -> str | None:
+    """`Module.control` as the control's label.
+
+    `enabled` is named by the module. A control on a nested card carries that card's name,
+    so two slots that drive different layers read differently.
+    """
     module, dot, name = target.partition(".")
     if not dot or not name:
         return None
     if name == "enabled":
         return humanise(module)
+    owner = modules.get(module)
+    if owner is not None and owner.parent is not None:
+        return f"{humanise(module)} {humanise(name)}"
     return humanise(name)
 
 
@@ -267,7 +274,7 @@ def entity_name(modules: dict[str, Module], control: Control) -> str:
     changes the name when the desk reassigns the slot. An empty slot keeps the
     bank and the channel.
     """
-    driven = _target_label(control.target) if control.target else None
+    driven = _target_label(modules, control.target) if control.target else None
     head = _desk_head(control)
     if head is not None:
         label = f"{head}{PATH_MARK}{driven}" if driven else head

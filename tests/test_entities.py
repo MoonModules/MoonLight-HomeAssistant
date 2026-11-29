@@ -185,7 +185,7 @@ async def test_control_desk_follows_declaration_order(hass, aioclient_mock) -> N
     assert sensors == ["display"]
     fader = _entity_id(hass, "number", f"{MAC}_Control_fader2")
     assert hass.states.get(fader).state == "40.0"
-    assert hass.states.get(fader).name.endswith("3 Fader 2 · Speed")
+    assert hass.states.get(fader).name.endswith("3 Fader 2 · Pulse Speed")
     switch = _entity_id(hass, "switch", f"{MAC}_Control_switch2")
     assert hass.states.get(switch).state == "unavailable"
     assert hass.states.get(switch).name.endswith("1 Switch 2")
@@ -195,3 +195,64 @@ async def test_control_desk_follows_declaration_order(hass, aioclient_mock) -> N
     fader_state = hass.states.get(fader)
     assert fader_state.attributes["module"] == "Control"
     assert fader_state.attributes["control"] == "fader2"
+
+
+async def test_a_removed_effect_removes_its_entities(hass, aioclient_mock, moonlight_ws) -> None:
+    """A document without Pulse removes its entities from the registry and the state machine."""
+    # The title equals the device name, so a document does not rename the entry and reload it.
+    await _setup(hass, aioclient_mock, options=PIPELINE, title="MM-abcd")
+    speed = _entity_id(hass, "number", f"{MAC}_Pulse_speed")
+    mirror = _entity_id(hass, "switch", f"{MAC}_Pulse_mirror")
+    assert hass.states.get(speed) is not None
+    assert hass.states.get(mirror) is not None
+    body = state()
+    layer = next(module for module in body["modules"] if module["name"] == "Effects")["children"][0]
+    layer["children"] = []
+    moonlight_ws.feed(body)
+    await hass.async_block_till_done()
+    assert _entity_id(hass, "number", f"{MAC}_Pulse_speed") is None
+    assert _entity_id(hass, "switch", f"{MAC}_Pulse_mirror") is None
+    assert hass.states.get(speed) is None
+    assert hass.states.get(mirror) is None
+    assert _entity_id(hass, "number", f"{MAC}_Layer_opacity") is not None
+
+
+async def test_a_removed_preset_removes_its_pad(hass, aioclient_mock, moonlight_ws) -> None:
+    """A document without a preset removes its pad button."""
+    # The title equals the device name, so a document does not rename the entry and reload it.
+    await _setup(hass, aioclient_mock, options=PIPELINE, title="MM-abcd")
+    pad = _entity_id(hass, "button", f"{MAC}_pad_1")
+    assert hass.states.get(pad) is not None
+    body = state()
+    presets = next(c for c in body["modules"][0]["controls"] if c["name"] == "presets")
+    presets["value"] = []
+    moonlight_ws.feed(body)
+    await hass.async_block_till_done()
+    assert _entity_id(hass, "button", f"{MAC}_pad_1") is None
+    assert hass.states.get(pad) is None
+
+
+async def test_a_removed_effects_page_removes_the_catalog_sensor(hass, aioclient_mock, moonlight_ws) -> None:
+    """A document without Effects removes the effect-types sensor the card reads."""
+    await _setup(hass, aioclient_mock, options=PIPELINE, title="MM-abcd")
+    catalog = _entity_id(hass, "sensor", f"{MAC}_effect_types")
+    assert hass.states.get(catalog) is not None
+    body = state()
+    body["modules"] = [module for module in body["modules"] if module["name"] != "Effects"]
+    moonlight_ws.feed(body)
+    await hass.async_block_till_done()
+    assert _entity_id(hass, "sensor", f"{MAC}_effect_types") is None
+    assert hass.states.get(catalog) is None
+
+
+async def test_a_removed_control_page_removes_the_look_select(hass, aioclient_mock, moonlight_ws) -> None:
+    """A document without Control removes the Look select."""
+    await _setup(hass, aioclient_mock, options=PIPELINE, title="MM-abcd")
+    look = _entity_id(hass, "select", f"{MAC}_look")
+    assert hass.states.get(look) is not None
+    body = state()
+    body["modules"] = [module for module in body["modules"] if module["name"] != "Control"]
+    moonlight_ws.feed(body)
+    await hass.async_block_till_done()
+    assert _entity_id(hass, "select", f"{MAC}_look") is None
+    assert hass.states.get(look) is None

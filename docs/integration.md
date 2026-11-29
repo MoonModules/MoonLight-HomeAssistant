@@ -90,7 +90,7 @@ The background task reads the version again, then opens `ws://<host>:<port>/ws` 
 
 v6 does not answer a WebSocket ping. The client sets aiohttp's heartbeat only when the version is v7.0.0 or later. There is no timed read of the first frame: cancelling `receive()` marks the socket closed.
 
-A document with `modules` replaces the pages the subscription named. A page the subscription did not name stays, so an entry that started on Control still has Effects when that page is turned on. Entities that appeared are added. Entities whose control disappeared are removed. The Look select is added when the Control card is present and removed when it is not. The Effect types sensor follows the Effects module the same way. A side-nav device whose root disappeared can be deleted from the device registry. The endpoint device cannot.
+A document with `modules` replaces the pages the subscription named. A page the subscription did not name stays, so an entry that started on Control still has Effects when that page is turned on. Entities that appeared are added. Entities whose control disappeared are removed, together with their entity registry entries. The Look select is added when the Control card is present and removed when it is not. The Effect types sensor follows the Effects module the same way. A side-nav device whose root disappeared can be deleted from the device registry. The endpoint device cannot.
 
 A `patch` list updates values in place. A patch that names a module or a control the tree does not have reads the tree again: `{"resync": n}` on v7.0.0 and later, `GET /api/state` on older firmware.
 

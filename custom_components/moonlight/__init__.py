@@ -48,7 +48,8 @@ async def _async_register_cards(hass: HomeAssistant) -> bool:
     path = Path(__file__).parent / "www" / "moonlight-cards.js"
     # The same address stays in the service worker's file cache. A changed file is a new
     # address, so the next page load fetches that file and leaves every other cached file.
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+    content = await hass.async_add_executor_job(path.read_bytes)
+    digest = hashlib.sha256(content).hexdigest()[:16]
     await hass.http.async_register_static_paths([StaticPathConfig(_CARD_URL, str(path), False)])
     add_extra_js_url(hass, f"{_CARD_URL}?v={digest}")
     store[_CARDS] = True

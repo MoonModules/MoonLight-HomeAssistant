@@ -14,7 +14,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import MoonLightConfigEntry, MoonLightCoordinator
-from .entity import MoonLightEntity, async_setup_control_platform
+from .entity import MoonLightEntity, async_drop_entity, async_setup_control_platform
 from .models import Control
 
 PARALLEL_UPDATES = 0
@@ -37,7 +37,7 @@ async def async_setup_entry(
         wanted = coordinator.section_enabled("Effects") and coordinator.module("Effects") is not None
         if not wanted:
             if catalog is not None:
-                catalog.async_remove()
+                async_drop_entity(hass, catalog)
                 catalog = None
             return
         if catalog is None:
