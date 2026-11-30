@@ -6,16 +6,20 @@ shows the name either way, and writes back the form the device stored.
 
 from __future__ import annotations
 
+from functools import partial
+
 from homeassistant.components.select import SelectEntity
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import MoonLightConfigEntry, MoonLightCoordinator
 from .entity import (
     MoonLightEntity,
-    async_drop_entity,
-    async_setup_control_platform,
+    Wanted,
+    WantedEntity,
+    async_setup_synced_platform,
+    control_entities,
     home_assistant_error,
 )
 from .exceptions import MoonLightError
@@ -26,30 +30,24 @@ PARALLEL_UPDATES = 1
 _CONTROL = "Control"
 
 
+def _provide(coordinator: MoonLightCoordinator) -> Wanted:
+    """The Look select while Control exists, then one select per writable select and palette."""
+    wanted = control_entities(coordinator, "select", MoonLightSelect)
+    if coordinator.module(_CONTROL) is not None:
+        wanted[MoonLightLookSelect.unique_id_for(coordinator.mac)] = WantedEntity(
+            module=_CONTROL,
+            build=partial(MoonLightLookSelect, coordinator),
+        )
+    return wanted
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: MoonLightConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the Look select on Control, then one select per writable select and palette."""
-    coordinator = entry.runtime_data
-    look: MoonLightLookSelect | None = None
-
-    @callback
-    def _sync_look() -> None:
-        nonlocal look
-        if coordinator.module(_CONTROL) is None:
-            if look is not None:
-                async_drop_entity(hass, look)
-                look = None
-            return
-        if look is None:
-            look = MoonLightLookSelect(coordinator)
-            async_add_entities([look])
-
-    entry.async_on_unload(coordinator.async_add_listener(_sync_look))
-    _sync_look()
-    await async_setup_control_platform("select", MoonLightSelect)(hass, entry, async_add_entities)
+    await async_setup_synced_platform("select", _provide)(hass, entry, async_add_entities)
 
 
 class MoonLightSelect(MoonLightEntity, SelectEntity):
@@ -107,16 +105,13 @@ class MoonLightLookSelect(CoordinatorEntity[MoonLightCoordinator], SelectEntity)
     def __init__(self, coordinator: MoonLightCoordinator) -> None:
         """Bind the select to the Control device."""
         super().__init__(coordinator)
-        # `{mac}_look`. The Basic card finds this entity by the `moonlight` attribute.
-        self._attr_unique_id = f"{coordinator.mac}_look"
+        self._attr_unique_id = self.unique_id_for(coordinator.mac)
         self._attr_device_info = coordinator.async_device_info(_CONTROL)
 
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Stay on the Control device if that card is recreated."""
-        if self.coordinator.module(_CONTROL) is not None:
-            self._attr_device_info = self.coordinator.async_device_info(_CONTROL)
-        super()._handle_coordinator_update()
+    @staticmethod
+    def unique_id_for(mac: str) -> str:
+        """`{mac}_look`. The Basic card finds this entity by the `moonlight` attribute."""
+        return f"{mac}_look"
 
     @property
     def extra_state_attributes(self) -> dict[str, str]:

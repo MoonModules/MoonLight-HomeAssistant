@@ -65,9 +65,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: MoonLightConfigEntry) ->
     coordinator = MoonLightCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
-    coordinator.async_sync_devices()
-    coordinator.async_start()
+    coordinator.async_ensure_devices()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    coordinator.async_prune_devices()
+    coordinator.async_start()
     return True
 
 
@@ -80,7 +81,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: MoonLightConfigEntry) -
 async def async_remove_config_entry_device(
     hass: HomeAssistant, entry: MoonLightConfigEntry, device_entry: AnyDeviceEntry
 ) -> bool:
-    """Allow removing a side-nav device whose root module is gone. The endpoint stays."""
+    """Allow removing a side-nav device whose root module is gone or hidden. The endpoint stays."""
     coordinator = entry.runtime_data
     prefix = f"{coordinator.mac}_"
     for domain, identifier in device_entry.identifiers:
@@ -89,5 +90,7 @@ async def async_remove_config_entry_device(
         if identifier == coordinator.mac:
             return False
         if identifier.startswith(prefix):
-            return identifier.removeprefix(prefix) not in coordinator.data.modules
+            name = identifier.removeprefix(prefix)
+            return name not in coordinator.data.modules or not coordinator.section_enabled(name)
+        return True
     return False

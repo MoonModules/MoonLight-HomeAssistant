@@ -7,6 +7,8 @@ offered as one.
 
 from __future__ import annotations
 
+from functools import partial
+
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import SIGNAL_STRENGTH_DECIBELS_MILLIWATT, EntityCategory
 from homeassistant.core import HomeAssistant, callback
@@ -14,10 +16,27 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import MoonLightConfigEntry, MoonLightCoordinator
-from .entity import MoonLightEntity, async_drop_entity, async_setup_control_platform
+from .entity import (
+    MoonLightEntity,
+    Wanted,
+    WantedEntity,
+    async_setup_synced_platform,
+    control_entities,
+)
 from .models import Control
 
 PARALLEL_UPDATES = 0
+
+
+def _provide(coordinator: MoonLightCoordinator) -> Wanted:
+    """A sensor per read-only control, and the effect-type catalog while the Effects page is shown."""
+    wanted = control_entities(coordinator, "sensor", MoonLightSensor)
+    if coordinator.section_enabled("Effects") and coordinator.module("Effects") is not None:
+        wanted[MoonLightEffectTypes.unique_id_for(coordinator.mac)] = WantedEntity(
+            module="Effects",
+            build=partial(MoonLightEffectTypes, coordinator),
+        )
+    return wanted
 
 
 async def async_setup_entry(
@@ -26,26 +45,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up a sensor for every read-only control, and the effect-type catalog."""
-    await async_setup_control_platform("sensor", MoonLightSensor)(hass, entry, async_add_entities)
-    coordinator = entry.runtime_data
-    catalog: MoonLightEffectTypes | None = None
-
-    @callback
-    def _sync_catalog() -> None:
-        """The card reads this sensor. It exists while the Effects module does."""
-        nonlocal catalog
-        wanted = coordinator.section_enabled("Effects") and coordinator.module("Effects") is not None
-        if not wanted:
-            if catalog is not None:
-                async_drop_entity(hass, catalog)
-                catalog = None
-            return
-        if catalog is None:
-            catalog = MoonLightEffectTypes(coordinator)
-            async_add_entities([catalog])
-
-    entry.async_on_unload(coordinator.async_add_listener(_sync_catalog))
-    _sync_catalog()
+    await async_setup_synced_platform("sensor", _provide)(hass, entry, async_add_entities)
 
 
 class MoonLightSensor(MoonLightEntity, SensorEntity):
@@ -54,6 +54,20 @@ class MoonLightSensor(MoonLightEntity, SensorEntity):
     def __init__(self, coordinator: MoonLightCoordinator, control: Control) -> None:
         """Bind the sensor and apply a device class when the unit is one Home Assistant knows."""
         super().__init__(coordinator, control.module, control.name)
+        self._apply_unit(control)
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Keep the unit and state class on the control the device currently describes."""
+        control = self.control
+        if control is not None:
+            self._apply_unit(control)
+        super()._handle_coordinator_update()
+
+    def _apply_unit(self, control: Control) -> None:
+        self._attr_device_class = None
+        self._attr_native_unit_of_measurement = None
+        self._attr_state_class = None
         if control.unit == "dBm":
             self._attr_device_class = SensorDeviceClass.SIGNAL_STRENGTH
             self._attr_native_unit_of_measurement = SIGNAL_STRENGTH_DECIBELS_MILLIWATT
@@ -111,10 +125,15 @@ class MoonLightEffectTypes(CoordinatorEntity[MoonLightCoordinator], SensorEntity
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, coordinator: MoonLightCoordinator) -> None:
-        """Sit on the Effects device. The unique id is the endpoint MAC plus this catalog."""
+        """Sit on the Effects device."""
         super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.mac}_effect_types"
+        self._attr_unique_id = self.unique_id_for(coordinator.mac)
         self._attr_device_info = coordinator.async_device_info("Effects")
+
+    @staticmethod
+    def unique_id_for(mac: str) -> str:
+        """`{mac}_effect_types`, the endpoint MAC plus this catalog."""
+        return f"{mac}_effect_types"
 
     @property
     def available(self) -> bool:

@@ -407,7 +407,7 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
                 configuration_url=f"{'https' if self.tls else 'http'}://{host_for_url(self.host)}:{self.port}/",
             )
         root = root_module(self.data.modules, module_name)
-        if root is None:
+        if root is None or not self.section_enabled(root.name):
             return self.async_device_info(None)
         return ChildDeviceInfo(
             identifiers={(DOMAIN, f"{self.mac}_{root.name}")},
@@ -416,12 +416,28 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
         )
 
     @callback
-    def async_sync_devices(self) -> None:
-        """Create the endpoint and one child device per side-nav root. Remove a root that has gone.
+    def async_device_id(self, module_name: str | None) -> str | None:
+        """The registry id of the device a module's entities sit on, or None before that device exists."""
+        info = self.async_device_info(module_name)
+        registry = dr.async_get(self.hass)
+        identifier = next(iter(info["identifiers"]))
+        entry_id = self.config_entry.entry_id
+        if "parent_device_id" in info:
+            device = registry.async_get_child_device_by_identifier(identifier, entry_id)
+        else:
+            device = registry.async_get_device_by_identifier(identifier, entry_id)
+        return device.id if device is not None else None
 
-        Child cards are not devices. Their controls are entities on the root, named by the
-        path of cards, which is how the web UI nests them inside the selected root.
-        """
+    def _alive_child_identifiers(self) -> set[tuple[str, str]]:
+        return {
+            (DOMAIN, f"{self.mac}_{module.name}")
+            for module in nav_roots(self.data.modules)
+            if self.section_enabled(module.name)
+        }
+
+    @callback
+    def async_ensure_devices(self) -> None:
+        """Create the endpoint and one child device per shown side-nav root."""
         if not self.mac:
             return
         registry = dr.async_get(self.hass)
@@ -431,24 +447,40 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
             **_device_kwargs(self.async_device_info(None)),
         )
         self.endpoint_device_id = endpoint.id
-        alive: set[tuple[str, str]] = set()
         for module in nav_roots(self.data.modules):
             if not self.section_enabled(module.name):
                 continue
-            identifier = (DOMAIN, f"{self.mac}_{module.name}")
-            alive.add(identifier)
             registry.async_get_or_create_child(
                 config_entry_id=entry_id,
-                identifiers={identifier},
+                identifiers={(DOMAIN, f"{self.mac}_{module.name}")},
                 name=module.name,
                 parent_device_id=endpoint.id,
             )
+
+    @callback
+    def async_prune_devices(self) -> None:
+        """Remove devices that no longer belong to this entry or its shown side-nav roots."""
+        if not self.mac:
+            return
+        registry = dr.async_get(self.hass)
+        entry_id = self.config_entry.entry_id
+        alive = self._alive_child_identifiers()
         for device in dr.async_entries_for_config_entry(registry, entry_id):
             if device.identifiers.isdisjoint({(DOMAIN, self.mac)}):
                 registry.async_update_device(device.id, remove_config_entry_id=entry_id)
         for child in dr.async_child_entries_for_config_entry(registry, entry_id):
             if child.identifiers.isdisjoint(alive):
                 registry.async_remove_device(child.id)
+
+    @callback
+    def async_sync_devices(self) -> None:
+        """Create the endpoint and one child device per side-nav root. Remove a root that has gone.
+
+        Child cards are not devices. Their controls are entities on the root, named by the
+        path of cards, which is how the web UI nests them inside the selected root.
+        """
+        self.async_ensure_devices()
+        self.async_prune_devices()
 
     async def _async_listen(self) -> None:
         """Hold `/ws` open. One failure waits, then the next attempt starts clean."""
@@ -593,9 +625,7 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
             sorted(payload)[:6],
         )
 
-    def _replace_tree(
-        self, payload: dict[str, Any], *, full: bool = False
-    ) -> None:
+    def _replace_tree(self, payload: dict[str, Any], *, full: bool = False) -> None:
         """Install a document. Pages the subscription did not name stay. An empty document keeps the tree."""
         parsed = parse_tree(payload)
         if parsed is None:
@@ -608,8 +638,8 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
             self.async_set_updated_data(self.data)
             return
         modules, controls, _, unknown = parsed
-        # The document answers the frame this socket sent. Options changed since then take
-        # effect at the next subscribe, so only the modules that frame covered are replaced.
+        # The frame this socket sent is the one the document answers. Options changed since then
+        # take effect at the next subscribe, so only the modules that frame covered are replaced.
         if full:
             covered = {"*"}
             only: set[str] = set()
@@ -620,15 +650,11 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
                 covered = {"*"}
                 only = set()
             else:
-                # Firmware stores eight names: `subscribe` first, then `only`.
-                # The rest arrive as outlines.
+                # Firmware stores eight names across `subscribe` then `only` and sends the rest as outlines.
                 taken = requested[:SUBSCRIPTION_NAMES]
                 covered = set(taken)
-                room = max(0, SUBSCRIPTION_NAMES - len(taken))
-                only = set(list(sent.get("only", ()))[:room])
-        merge_uncovered(
-            self.data.modules, self.data.controls, modules, controls, covered, only
-        )
+                only = set(list(sent.get("only", ()))[: max(0, SUBSCRIPTION_NAMES - len(taken))])
+        merge_uncovered(self.data.modules, self.data.controls, modules, controls, covered, only)
         presets = controls.get((PRESET_MODULE, PRESET_CONTROL))
         looks = parse_looks(presets.value if presets is not None else None)
         seen = self.data.unknown_types
@@ -646,8 +672,10 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
         self.data.unknown_types.update(unknown)
         self.data.last_error = None
         self._apply_held()
+        # Create new devices first, let entities move off any dying root, then prune dead roots.
+        self.async_ensure_devices()
         self.async_set_updated_data(self.data)
-        self.async_sync_devices()
+        self.async_prune_devices()
 
     async def _async_reload_tree(self) -> None:
         """Read `/api/state` again. Older firmware has no `resync` frame."""
