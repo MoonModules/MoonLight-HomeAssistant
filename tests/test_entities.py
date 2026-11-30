@@ -217,6 +217,24 @@ async def test_a_removed_effect_removes_its_entities(hass, aioclient_mock, moonl
     assert _entity_id(hass, "number", f"{MAC}_Layer_opacity") is not None
 
 
+async def test_a_removed_effect_removes_a_disabled_entity_the_user_renamed(hass, aioclient_mock, moonlight_ws) -> None:
+    """A disabled expert control whose entity id the user changed still leaves with its effect."""
+    body = state()
+    layer = next(module for module in body["modules"] if module["name"] == "Effects")["children"][0]
+    layer["children"][0]["controls"].append({"name": "depth", "type": "uint8", "value": 3, "min": 0, "max": 255, "minMode": 1})
+    await _setup(hass, aioclient_mock, state_body=body, options=PIPELINE, title="MM-abcd")
+    registry = er.async_get(hass)
+    depth = _entity_id(hass, "number", f"{MAC}_Pulse_depth")
+    assert registry.async_get(depth).disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    registry.async_update_entity(depth, new_entity_id="number.renamed_depth")
+    await hass.async_block_till_done()
+    layer["children"] = []
+    moonlight_ws.feed(body)
+    await hass.async_block_till_done()
+    assert _entity_id(hass, "number", f"{MAC}_Pulse_depth") is None
+    assert registry.async_get("number.renamed_depth") is None
+
+
 async def test_a_removed_preset_removes_its_pad(hass, aioclient_mock, moonlight_ws) -> None:
     """A document without a preset removes its pad button."""
     # The title equals the device name, so a document does not rename the entry and reload it.

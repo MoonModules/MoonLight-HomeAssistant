@@ -40,10 +40,16 @@ def async_drop_entity(hass: HomeAssistant, entity: Entity) -> None:
     `Entity.async_remove` is a coroutine, so a callback cannot await it. Removing the
     registry entry removes the entity and its state, which is how Home Assistant drops an
     entity that its integration no longer provides. Every entity here has a unique id, so
-    each has a registry entry, including one created disabled.
+    each has a registry entry, including one created disabled. The entry is found by that
+    unique id: a disabled entity is never added, so it keeps the entity id it was created
+    with, and a user may have renamed the entry since.
     """
-    if entity.registry_entry is not None:
-        er.async_get(hass).async_remove(entity.entity_id)
+    if entity.entity_id is None:
+        return
+    registry = er.async_get(hass)
+    domain = entity.entity_id.partition(".")[0]
+    if entity_id := registry.async_get_entity_id(domain, DOMAIN, entity.unique_id):
+        registry.async_remove(entity_id)
 
 
 class MoonLightEntity(CoordinatorEntity[MoonLightCoordinator]):
