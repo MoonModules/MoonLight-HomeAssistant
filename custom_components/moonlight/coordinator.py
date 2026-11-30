@@ -62,6 +62,7 @@ from .models import (
     entity_platform,
     is_destructive,
     merge_uncovered,
+    mirror_enabled,
     nav_roots,
     parse_tree,
     rejection,
@@ -190,10 +191,7 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
         if live is None:
             live = current
         live.value = value
-        if control == "enabled" and isinstance(value, bool):
-            found = self.data.modules.get(module)
-            if found is not None:
-                found.enabled = value
+        mirror_enabled(self.data, module, control, value)
         if previous != value:
             self._held[(module, control)] = (value, previous, time.monotonic())
         self.async_set_updated_data(self.data)
@@ -214,12 +212,11 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
             raise MoonLightCommandError(f"no look named {name}")
         if self._commands_on_socket:
             await self.client.async_apply_list_row(PRESET_MODULE, PRESET_CONTROL, look.row)
-        elif look.slot <= 0:
-            raise MoonLightCommandError(f"no preset slot for {name}")
-        elif not await self._async_send_json({"ps": look.slot}):
+        elif not await self._async_send_json({"ps": look.ps}):
             raise MoonLightConnectionError("the WebSocket is down")
         self.data.looks = tuple(
-            Look(item.name, item.row, item.name == name, item.slot) for item in self.data.looks
+            Look(item.name, item.row, item.name == name, item.slot, item.ps)
+            for item in self.data.looks
         )
         self.async_set_updated_data(self.data)
         if refresh:
@@ -673,10 +670,7 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
                 finished.append(key)
                 continue
             live.value = new
-            if key[1] == "enabled" and isinstance(new, bool):
-                found = self.data.modules.get(key[0])
-                if found is not None:
-                    found.enabled = new
+            mirror_enabled(self.data, *key, new)
         for key in finished:
             self._held.pop(key, None)
 

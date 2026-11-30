@@ -98,7 +98,7 @@ class Control:
         """
         if self.type not in {"select", "palette"}:
             return False
-        if isinstance(self.value, str) or isinstance(self.value, bool):
+        if isinstance(self.value, str | bool):
             return False
         return isinstance(self.value, int) or self.value is None
 
@@ -127,14 +127,16 @@ class Module:
 class Look:
     """One effect preset. Applying it does not rewire pins or geometry.
 
-    `row` is the id current firmware applies. `slot` is the 1-based place in the
-    preset list, which is what older firmware applies with `{"ps": slot}`.
+    `row` is the id current firmware applies. `slot` is the 1-based pad on the Control
+    grid, or the 1-based place in the preset list before grid slots existed. `ps` is the
+    1-based place in the preset list, which older firmware applies with `{"ps": ps}`.
     """
 
     name: str
     row: str
     active: bool
     slot: int = 0
+    ps: int = 0
 
 
 @dataclass(slots=True)
@@ -169,31 +171,87 @@ def entity_platform(control: Control) -> str | None:
     return None
 
 
+def _module_covered(
+    modules: dict[str, Module], name: str, covered: set[str], only: set[str]
+) -> bool:
+    """Whether the subscription named `name` with its descendants, or `name` alone."""
+    if "*" in covered:
+        return True
+    current = modules.get(name)
+    seen: set[str] = set()
+    first = True
+    while current is not None and current.name not in seen:
+        if current.name in covered or (first and current.name in only):
+            return True
+        seen.add(current.name)
+        first = False
+        current = modules.get(current.parent) if current.parent is not None else None
+    return False
+
+
 def merge_uncovered(
     previous_modules: dict[str, Module],
     previous_controls: dict[tuple[str, str], Control],
     modules: dict[str, Module],
     controls: dict[tuple[str, str], Control],
     covered: set[str],
+    only: set[str] = frozenset(),
 ) -> None:
-    """Keep a root the subscription did not name.
+    """Keep modules and controls the subscription did not cover.
 
-    A socket document contains the pages that were named. Replacing the tree with
-    that document would drop Effects when the entry started on Control only, and
-    the card would have nothing to read after Effects is turned on.
+    A socket document sends subscribed trees whole, `only` modules without their
+    children's controls, and every other tree either omitted or as a control-free
+    outline. Replacing the tree blindly would drop pages the entry has not turned on yet.
     """
+    present_roots = {module.name for module in modules.values() if module.parent is None}
+    incoming_modules = set(modules)
     for name, module in previous_modules.items():
         if name in modules:
             continue
         root = root_module(previous_modules, name)
-        if root is None or root.name in covered:
+        if (
+            root is None
+            or root.name in present_roots
+            or _module_covered(previous_modules, name, covered, only)
+        ):
             continue
         modules[name] = module
     for key, control in previous_controls.items():
-        if key in controls or control.module not in modules:
+        current_module = modules.get(control.module)
+        if current_module is None or _module_covered(
+            previous_modules, control.module, covered, only
+        ):
             continue
-        root = root_module(previous_modules, control.module)
-        if root is None or root.name in covered:
+        if (
+            control.module in incoming_modules
+            and control.name == "@status"
+            and current_module.status is None
+        ):
+            continue
+        if key in controls:
+            existing = controls[key]
+            if control.name == "enabled" and not control.synthetic and existing.synthetic:
+                controls[key] = Control(
+                    module=control.module,
+                    name=control.name,
+                    type=control.type,
+                    value=existing.value,
+                    readonly=control.readonly,
+                    hidden=control.hidden,
+                    min_mode=control.min_mode,
+                    minimum=control.minimum,
+                    maximum=control.maximum,
+                    unit=control.unit,
+                    total=control.total,
+                    options=control.options,
+                    number_field=control.number_field,
+                    confirm=control.confirm,
+                    ordinal=control.ordinal,
+                    target=control.target,
+                    fader=control.fader,
+                    encoder=control.encoder,
+                    switch_row=control.switch_row,
+                )
             continue
         controls[key] = control
 
@@ -426,8 +484,6 @@ def rejection(control: Control, value: Any) -> str | None:
         if control.type == "ipv4" and IPV4_ADDRESS.match(value) is None:
             return "value malformed"
         return None
-    if control.type == "button":
-        return None
     return None
 
 
@@ -507,19 +563,23 @@ def parse_looks(value: Any) -> tuple[Look, ...]:
         row_id = row.get("id", name)
         if isinstance(row_id, bool) or not isinstance(row_id, int | str):
             continue
+        raw_slot = _optional_int(row.get("slot"))
+        pad = raw_slot + 1 if raw_slot is not None and raw_slot >= 0 else index + 1
         looks.append(
-            Look(name=name, row=str(row_id), active=row.get("active") is True, slot=index + 1)
+            Look(
+                name=name,
+                row=str(row_id),
+                active=row.get("active") is True,
+                slot=pad,
+                ps=index + 1,
+            )
         )
     return tuple(looks)
 
 
-def _known_type(control: Control) -> bool:
-    return control.type in SKIP_TYPES | SENSOR_TYPES | NUMBER_TYPES | TEXT_TYPES | {
-        "bool",
-        "button",
-        "select",
-        "palette",
-    }
+_KNOWN_TYPES = (
+    SKIP_TYPES | SENSOR_TYPES | NUMBER_TYPES | TEXT_TYPES | {"bool", "button", "select", "palette"}
+)
 
 
 def _walk(
@@ -558,7 +618,11 @@ def _walk(
             control = parse_control(name, item, index)
             if control is None:
                 continue
-            if not _known_type(control) and not control.hidden and control.key not in LIGHT_CONTROLS:
+            if (
+                control.type not in _KNOWN_TYPES
+                and not control.hidden
+                and control.key not in LIGHT_CONTROLS
+            ):
                 unknown.add(control.type)
             controls[control.key] = control
     if respects and (name, "enabled") not in controls:
@@ -648,6 +712,16 @@ def require_mac(system: dict[str, Any]) -> dict[str, Any]:
     return system
 
 
+def mirror_enabled(data: MoonLightData, module: str, control: str, value: Any) -> None:
+    """A module's `enabled` control is also the module's own flag. Keep the two equal."""
+    if (
+        control == "enabled"
+        and isinstance(value, bool)
+        and (found := data.modules.get(module)) is not None
+    ):
+        found.enabled = value
+
+
 def apply_patch(data: MoonLightData, patch: Any) -> bool:
     """Apply one `/ws` patch list. Return True when the tree must be read again.
 
@@ -673,7 +747,7 @@ def apply_patch(data: MoonLightData, patch: Any) -> bool:
             continue
         value = entry.get("value")
         if control_name == "@status":
-            module.status = value if isinstance(value, str) else None
+            module.status = value if isinstance(value, str) and value else None
             if module.status is None:
                 data.controls.pop((module_name, "@status"), None)
             else:
@@ -683,6 +757,7 @@ def apply_patch(data: MoonLightData, patch: Any) -> bool:
                     type="display",
                     value=module.status,
                     readonly=True,
+                    ordinal=10_001,
                 )
             continue
         if control_name == "@severity":
@@ -695,8 +770,7 @@ def apply_patch(data: MoonLightData, patch: Any) -> bool:
             resync = True
             continue
         control.value = value
-        if control_name == "enabled" and isinstance(value, bool):
-            module.enabled = value
+        mirror_enabled(data, module_name, control_name, value)
         if module_name == PRESET_MODULE and control_name == PRESET_CONTROL:
             data.looks = parse_looks(value)
     return resync

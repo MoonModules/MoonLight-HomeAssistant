@@ -5,6 +5,7 @@ from custom_components.moonlight.const import MOONLIGHT_API_VERSION
 from custom_components.moonlight.exceptions import MoonLightResponseError
 from custom_components.moonlight.models import (
     Control,
+    MoonLightData,
     apply_patch,
     coerce_value,
     control_order,
@@ -126,6 +127,31 @@ def test_patch_updates_a_value_and_a_missing_control_asks_for_resync() -> None:
     assert apply_patch(data, [{"path": "Pulse/nope", "value": 1}]) is True
 
 
+def test_a_pad_keeps_its_grid_slot_and_its_list_place() -> None:
+    """A pad is its grid cell plus one. `ps` is the row's place in the list, which older firmware applies."""
+    rows = [
+        {"id": 9, "slot": 0, "name": "Pins", "roles": ["driver"]},
+        {"id": 7, "slot": 4, "name": "Ember", "roles": ["effects"], "active": True},
+    ]
+    (look,) = parse_looks(rows)
+    assert look.name == "Ember"
+    assert look.slot == 5
+    assert look.ps == 2
+
+
+def test_an_empty_status_patch_clears_the_status_control() -> None:
+    """A status sent as an empty string is cleared, and the status control goes with it."""
+    parsed = parse_tree(state())
+    assert parsed is not None
+    modules, controls, looks, unknown = parsed
+    data = MoonLightData(system={}, modules=modules, controls=controls, looks=looks, unknown_types=unknown)
+    apply_patch(data, [{"path": "Pulse/@status", "value": "clipping"}])
+    assert data.controls[("Pulse", "@status")].value == "clipping"
+    apply_patch(data, [{"path": "Pulse/@status", "value": ""}])
+    assert ("Pulse", "@status") not in data.controls
+    assert data.modules["Pulse"].status is None
+
+
 def test_looks_ignore_a_malformed_list() -> None:
     """A preset value that is not a list is no looks, not an exception."""
     assert parse_looks({"name": "Rainbow"}) == ()
@@ -182,6 +208,49 @@ def test_a_document_keeps_a_page_the_subscription_did_not_name() -> None:
     merge_uncovered(previous_modules, previous_controls, covered, covered_controls, {"Control", "Effects"})
     assert "Effects" not in covered
     assert "Control" in covered
+
+
+def test_outlines_and_only_subscriptions_keep_child_controls_and_drop_deleted_children() -> None:
+    """`only` covers a root without wiping its children's controls, and an outline drops deleted children."""
+    initial = state()
+    drivers = next(m for m in initial["modules"] if m["name"] == "Drivers")
+    drivers["children"] = [
+        {
+            "name": "ArtNet",
+            "type": "ArtNetDriver",
+            "role": "driver",
+            "enabled": True,
+            "controls": [{"name": "universe", "type": "uint16", "value": 1, "min": 0, "max": 32767}],
+        }
+    ]
+    parsed_initial = parse_tree(initial)
+    assert parsed_initial is not None
+    prev_modules, prev_controls, _, _ = parsed_initial
+
+    # Simulate a v7 subscribed frame for {"subscribe": ["Control"], "only": ["Drivers"]}:
+    # Control and Drivers carry controls; ArtNet is an outline; Pulse was deleted from Effects' outline.
+    ws_doc = state()
+    for module in ws_doc["modules"]:
+        if module["name"] == "Drivers":
+            module["children"] = [{"name": "ArtNet", "type": "ArtNetDriver", "role": "driver", "enabled": True}]
+        elif module["name"] == "Effects":
+            module["children"][0].pop("controls", None)
+            module["children"][0]["children"] = []
+        elif module["name"] != "Control":
+            module.pop("controls", None)
+            for child in module.get("children", ()):
+                child.pop("controls", None)
+
+    parsed_ws = parse_tree(ws_doc)
+    assert parsed_ws is not None
+    modules, controls, _, _ = parsed_ws
+    merge_uncovered(prev_modules, prev_controls, modules, controls, {"Control"}, {"Drivers"})
+
+    assert "ArtNet" in modules
+    assert ("ArtNet", "universe") in controls
+    assert ("Layer", "opacity") in controls
+    assert "Pulse" not in modules
+    assert ("Pulse", "speed") not in controls
 
 
 def test_factory_reset_and_format_are_destructive() -> None:

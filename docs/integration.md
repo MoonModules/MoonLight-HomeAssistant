@@ -53,7 +53,7 @@ Home Assistant lists the entities of one device by name. A desk slot's name star
 
 The `presets` list on the module named `Control` is the preset list. A row whose `roles` is exactly `["effects"]` is a look. Any other role is left out, because a Drivers or Layouts preset rewires pins or geometry.
 
-The Look select on the Control device applies a look, which is where the web interface keeps presets. Each filled effect pad is also a button, unique id `{mac}_pad_{slot}`, so a renamed look keeps the entity. The button's name is `4 Preset 1 · Rainbow`: the same bank number as the desk, the pad's place in the preset list, and the name on the pad. A driver or layout preset is not in that list, so its place is skipped. On v7.0.0 and later both call `POST /api/list/Control/presets/<id>/apply`. On older firmware both send `{"ps": slot}` on the socket, the 1-based place of that row in the full preset list.
+The Look select on the Control device applies a look, which is where the web interface keeps presets. Each filled effect pad is also a button, unique id `{mac}_pad_{slot}`, so a renamed look keeps the entity. The button's name is `4 Preset 1 · Rainbow`: the same bank number as the desk, the 1-based pad slot on the Control grid (or its 1-based place in the preset list when the device sends no grid slot), and the name on the pad. A driver or layout preset is not a look, so its pad is skipped. On v7.0.0 and later both call `POST /api/list/Control/presets/<id>/apply`. On older firmware both send `{"ps": ps}` on the socket, the 1-based place of that row in the full preset list.
 
 ## Lovelace cards
 
