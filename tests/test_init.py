@@ -25,6 +25,10 @@ PIPELINE = {
 }
 
 
+def _entity_id(hass, platform: str, unique_id: str) -> str | None:
+    return er.async_get(hass).async_get_entity_id(platform, DOMAIN, unique_id)
+
+
 async def _setup(hass, aioclient_mock, system_body=None, state_body=None, options=None, title="Mock Title"):
     mock_device(aioclient_mock, system_body=system_body, state_body=state_body)
     entry = MockConfigEntry(
@@ -53,6 +57,7 @@ async def test_setup_subscribes_and_orders_devices_like_the_nav(hass, aioclient_
     control = registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_Control"), entry.entry_id)
     assert control is not None
     assert control.parent_device_id == endpoint.id
+    assert control.name == "MM-abcd Control"
     for root in ("Layouts", "Effects", "Drivers", "System"):
         assert registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_{root}"), entry.entry_id) is None
     assert registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_Pulse"), entry.entry_id) is None
@@ -242,3 +247,55 @@ async def test_a_document_answering_an_older_subscription_keeps_the_pages_it_did
     speed_id = f"{MAC}_Pulse_speed"
     assert registry.async_get_entity_id("number", DOMAIN, speed_id) == speed
     assert hass.states.get(speed).state == "60.0"
+
+
+async def test_side_nav_devices_carry_the_instance_name(hass, aioclient_mock, moonlight_ws) -> None:
+    """Two MoonLight devices show "<name> Control" and "<name> Effects", so their lights and cards tell apart."""
+    entry = await _setup(hass, aioclient_mock, options=PIPELINE)
+    registry = dr.async_get(hass)
+    for root in ("Control", "Layouts", "Effects", "Drivers", "System"):
+        device = registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_{root}"), entry.entry_id)
+        assert device is not None
+        assert device.name == f"MM-abcd {root}"
+    light = _entity_id(hass, "light", f"{MAC}_light")
+    assert light == "light.mm_abcd_control_light"
+    assert hass.states.get(light).attributes["friendly_name"] == "MM-abcd Control Light"
+
+
+async def test_entity_ids_carry_the_instance_name_once(hass, aioclient_mock, moonlight_ws) -> None:
+    """Every entity id starts with the instance name once, on every platform including the preset pads."""
+    entry = await _setup(hass, aioclient_mock, options=PIPELINE)
+    ids = {row.entity_id for row in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)}
+    assert {
+        "binary_sensor.mm_abcd_connected",
+        "light.mm_abcd_control_light",
+        "select.mm_abcd_control_look",
+        "sensor.mm_abcd_effects_effect_types",
+    } <= ids
+    assert any(entity_id.startswith("button.mm_abcd_control_4_preset_") for entity_id in ids)
+    assert not {entity_id for entity_id in ids if not entity_id.split(".", 1)[1].startswith("mm_abcd_")}
+    assert not {entity_id for entity_id in ids if "mm_abcd_mm_abcd" in entity_id or "mm_abcd_control_mm_abcd" in entity_id}
+
+
+async def test_a_custom_instance_name_leads_every_entity_id(hass, aioclient_mock, moonlight_ws) -> None:
+    """The instance name the user gives the device is the one the ids and friendly names start with."""
+    body = system()
+    body["name"] = "Desk"
+    await _setup(hass, aioclient_mock, system_body=body, options=PIPELINE)
+    assert _entity_id(hass, "light", f"{MAC}_light") == "light.desk_control_light"
+    assert _entity_id(hass, "binary_sensor", f"{MAC}_connected") == "binary_sensor.desk_connected"
+    assert hass.states.get("light.desk_control_light").attributes["friendly_name"] == "Desk Control Light"
+
+
+async def test_a_renamed_instance_renames_its_side_nav_devices(hass, aioclient_mock, moonlight_ws) -> None:
+    """A device the user has not renamed takes the instance name when the document carries a new one."""
+    entry = await _setup(hass, aioclient_mock, options=PIPELINE)
+    coordinator = entry.runtime_data
+    coordinator.data.system["name"] = "Desk"
+    coordinator.async_ensure_devices()
+    registry = dr.async_get(hass)
+    endpoint = registry.async_get_device_by_identifier((DOMAIN, MAC), entry.entry_id)
+    assert endpoint.name == "Desk"
+    control = registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_Control"), entry.entry_id)
+    assert control.name == "Desk Control"
+    assert control.name_by_user is None

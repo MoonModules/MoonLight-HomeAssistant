@@ -441,9 +441,10 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
         root = root_module(self.data.modules, module_name)
         if root is None or not self.section_enabled(root.name):
             return self.async_device_info(None)
+        # The instance name leads, so two MoonLight devices show "<name> Control" and "<name> Effects" apart.
         return ChildDeviceInfo(
             identifiers={(DOMAIN, f"{self.mac}_{root.name}")},
-            name=root.name,
+            name=f"{self._device_name()} {root.name}",
             parent_device_id=self.endpoint_device_id,
         )
 
@@ -484,9 +485,7 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
                 continue
             registry.async_get_or_create_child(
                 config_entry_id=entry_id,
-                identifiers={(DOMAIN, f"{self.mac}_{module.name}")},
-                name=module.name,
-                parent_device_id=endpoint.id,
+                **_device_kwargs(self.async_device_info(module.name)),
             )
 
     @callback

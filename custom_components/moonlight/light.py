@@ -23,7 +23,13 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import MoonLightConfigEntry, MoonLightCoordinator
-from .entity import Wanted, WantedEntity, async_setup_synced_platform, home_assistant_error
+from .entity import (
+    Wanted,
+    WantedEntity,
+    async_setup_synced_platform,
+    home_assistant_error,
+    object_id_for,
+)
 from .exceptions import MoonLightCommandError, MoonLightError
 from .models import Control
 
@@ -73,6 +79,11 @@ class MoonLightLight(CoordinatorEntity[MoonLightCoordinator], LightEntity):
         super().__init__(coordinator)
         self._attr_unique_id = self.unique_id_for(coordinator.mac)
         self._attr_device_info = coordinator.async_device_info(_device_module(coordinator))
+
+    @property
+    def suggested_object_id(self) -> str:
+        """The entity id is `<device name> Light`, see `object_id_for`."""
+        return object_id_for(self._attr_device_info, "Light")
 
     @staticmethod
     def unique_id_for(mac: str) -> str:

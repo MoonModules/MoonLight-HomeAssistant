@@ -7,7 +7,7 @@ A control the device removes is removed here too.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -19,6 +19,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import slugify
 
 from .const import DOMAIN, PATH_MARK
 from .coordinator import MoonLightConfigEntry, MoonLightCoordinator
@@ -33,6 +34,26 @@ from .models import Control, card_path, entity_name, is_destructive
 
 # Expert and developer controls exist, and they start disabled so the device page stays readable.
 _MODE_USER = 0
+
+
+def object_id_for(device_info: Mapping[str, Any], name: str) -> str:
+    """`<device name> <entity name>` as the suggested entity id.
+
+    Home Assistant prefixes a child device's parent name to a generated entity id. The instance name
+    already leads the device name, so the suggestion carries it once and the prefix never doubles.
+    """
+    return f"{device_info['name']} {name}"
+
+
+def _with_suggested_ids[E: Entity](platform: str, entities: list[E]) -> list[E]:
+    """Set each entity's id from its suggested object id, so the instance name appears once.
+
+    Home Assistant prefixes a child device's parent name to a generated entity id. An entity id set
+    before the entity is added is taken as the suggestion and is not prefixed.
+    """
+    for entity in entities:
+        entity.entity_id = f"{platform}.{slugify(entity.suggested_object_id)}"
+    return entities
 
 
 def control_unique_id(mac: str, module: str, control: str) -> str:
@@ -56,6 +77,11 @@ class MoonLightEntity(CoordinatorEntity[MoonLightCoordinator]):
         self._attr_device_info = coordinator.async_device_info(module)
         if current is not None:
             self._apply_registry_hints(current)
+
+    @property
+    def suggested_object_id(self) -> str:
+        """The entity id is `<device name> <entity name>`, see `object_id_for`."""
+        return object_id_for(self._attr_device_info, self._attr_name)
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -254,7 +280,7 @@ def async_setup_synced_platform(
             fresh = [unique_id for unique_id in wanted if unique_id not in added]
             added.update(fresh)
             if fresh:
-                async_add_entities([wanted[unique_id].build() for unique_id in fresh])
+                async_add_entities(_with_suggested_ids(platform, [wanted[unique_id].build() for unique_id in fresh]))
 
         entry.async_on_unload(coordinator.async_add_listener(_sync))
         _sync()

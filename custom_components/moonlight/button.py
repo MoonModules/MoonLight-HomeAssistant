@@ -23,6 +23,7 @@ from .entity import (
     async_setup_synced_platform,
     control_entities,
     home_assistant_error,
+    object_id_for,
 )
 from .exceptions import MoonLightError
 from .models import Control, Look, preset_name
@@ -78,6 +79,11 @@ class MoonLightPadButton(CoordinatorEntity[MoonLightCoordinator], ButtonEntity):
         self._slot = slot
         self._attr_unique_id = self.unique_id_for(coordinator.mac, slot)
         self._attr_device_info = coordinator.async_device_info(_CONTROL)
+
+    @property
+    def suggested_object_id(self) -> str:
+        """The entity id is `<device name> <pad name>`, see `object_id_for`."""
+        return object_id_for(self._attr_device_info, self.name)
 
     @staticmethod
     def unique_id_for(mac: str, slot: int) -> str:

@@ -21,6 +21,7 @@ from .entity import (
     async_setup_synced_platform,
     control_entities,
     home_assistant_error,
+    object_id_for,
 )
 from .exceptions import MoonLightError
 from .models import Control
@@ -107,6 +108,11 @@ class MoonLightLookSelect(CoordinatorEntity[MoonLightCoordinator], SelectEntity)
         super().__init__(coordinator)
         self._attr_unique_id = self.unique_id_for(coordinator.mac)
         self._attr_device_info = coordinator.async_device_info(_CONTROL)
+
+    @property
+    def suggested_object_id(self) -> str:
+        """The entity id is `<device name> Look`, see `object_id_for`."""
+        return object_id_for(self._attr_device_info, self._attr_name)
 
     @staticmethod
     def unique_id_for(mac: str) -> str:

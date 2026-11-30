@@ -22,6 +22,7 @@ from .entity import (
     WantedEntity,
     async_setup_synced_platform,
     control_entities,
+    object_id_for,
 )
 from .models import Control
 
@@ -129,6 +130,11 @@ class MoonLightEffectTypes(CoordinatorEntity[MoonLightCoordinator], SensorEntity
         super().__init__(coordinator)
         self._attr_unique_id = self.unique_id_for(coordinator.mac)
         self._attr_device_info = coordinator.async_device_info("Effects")
+
+    @property
+    def suggested_object_id(self) -> str:
+        """The entity id is `<device name> Effect types`, see `object_id_for`."""
+        return object_id_for(self._attr_device_info, self._attr_name)
 
     @staticmethod
     def unique_id_for(mac: str) -> str:
