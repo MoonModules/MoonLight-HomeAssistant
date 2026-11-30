@@ -16,6 +16,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.selector import (
@@ -30,16 +31,7 @@ from .client import MoonLightClient
 from .const import (
     CONF_EXPERT_MODE,
     CONF_LITE_MODE,
-    CONF_SHOW_DEVICES,
-    CONF_SHOW_DRIVERS,
-    CONF_SHOW_EFFECTS,
-    CONF_SHOW_FILES,
-    CONF_SHOW_FIRMWARE,
-    CONF_SHOW_LAYOUTS,
-    CONF_SHOW_NETWORK,
     CONF_SHOW_OTHER,
-    CONF_SHOW_SERVICES,
-    CONF_SHOW_SYSTEM,
     CONF_TLS,
     DEFAULT_PORT,
     DOMAIN,
@@ -61,6 +53,10 @@ _HOST_EXAMPLES = {
     "example_http": "http://moonlight.local",
     "example_https": "https://moonlight.local",
 }
+
+# The options section that holds the page toggles. Its keys are the flat option keys.
+PAGES = "pages"
+PAGE_KEYS = (*SECTION_OPTIONS.values(), CONF_SHOW_OTHER)
 
 _SCHEMA = vol.Schema(
     {
@@ -239,6 +235,13 @@ def _option(options: dict[str, Any], key: str) -> bool:
     return options.get(key) is True
 
 
+def _flatten(user_input: dict[str, Any]) -> dict[str, Any]:
+    """The submitted form with the pages section folded into the flat option keys it stores."""
+    flat = {key: value for key, value in user_input.items() if key != PAGES}
+    flat.update(user_input.get(PAGES, {}))
+    return flat
+
+
 class MoonLightOptionsFlow(OptionsFlowWithReload):
     """Which pages to show, Lite mode and Expert mode. Control is always shown.
 
@@ -246,13 +249,17 @@ class MoonLightOptionsFlow(OptionsFlowWithReload):
     """
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Pages default off. Lite mode defaults to auto. Expert mode defaults off."""
+        """Pages default off. Lite mode defaults to auto. Expert mode defaults off.
+
+        The form nests the pages in a section. The stored options stay flat, so the entry keeps its shape.
+        """
         errors: dict[str, str] = {}
+        options = self.config_entry.options
         if user_input is not None:
-            errors = self._errors(user_input)
+            options = _flatten(user_input)
+            errors = self._errors(options)
             if not errors:
-                return self.async_create_entry(data=user_input)
-        options = user_input or self.config_entry.options
+                return self.async_create_entry(data=options)
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
@@ -264,17 +271,16 @@ class MoonLightOptionsFlow(OptionsFlowWithReload):
                             mode=SelectSelectorMode.DROPDOWN,
                         )
                     ),
-                    vol.Required(CONF_SHOW_LAYOUTS, default=_option(options, CONF_SHOW_LAYOUTS)): bool,
-                    vol.Required(CONF_SHOW_EFFECTS, default=_option(options, CONF_SHOW_EFFECTS)): bool,
-                    vol.Required(CONF_SHOW_DRIVERS, default=_option(options, CONF_SHOW_DRIVERS)): bool,
-                    vol.Required(CONF_SHOW_SYSTEM, default=_option(options, CONF_SHOW_SYSTEM)): bool,
-                    vol.Required(CONF_SHOW_FILES, default=_option(options, CONF_SHOW_FILES)): bool,
-                    vol.Required(CONF_SHOW_NETWORK, default=_option(options, CONF_SHOW_NETWORK)): bool,
-                    vol.Required(CONF_SHOW_DEVICES, default=_option(options, CONF_SHOW_DEVICES)): bool,
-                    vol.Required(CONF_SHOW_SERVICES, default=_option(options, CONF_SHOW_SERVICES)): bool,
-                    vol.Required(CONF_SHOW_FIRMWARE, default=_option(options, CONF_SHOW_FIRMWARE)): bool,
-                    vol.Required(CONF_SHOW_OTHER, default=_option(options, CONF_SHOW_OTHER)): bool,
                     vol.Required(CONF_EXPERT_MODE, default=_option(options, CONF_EXPERT_MODE)): bool,
+                    vol.Required(PAGES): section(
+                        vol.Schema(
+                            {
+                                vol.Required(key, default=_option(options, key)): bool
+                                for key in PAGE_KEYS
+                            }
+                        ),
+                        {"collapsed": True},
+                    ),
                 }
             ),
             errors=errors,

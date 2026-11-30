@@ -14,7 +14,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from .conftest import HOST, MAC, PORT, mock_device, state, system
+from .conftest import HOST, MAC, PORT, as_form, mock_device, state, system
 from .fake_ws import FakeWebSocket
 from .test_init import PIPELINE, _setup
 
@@ -279,12 +279,12 @@ async def test_changed_options_reload_the_entry(hass, aioclient_mock) -> None:
     entry = await _setup(hass, aioclient_mock, options=dict(OPTIONS))
     coordinator = entry.runtime_data
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    result = await hass.config_entries.options.async_configure(result["flow_id"], dict(OPTIONS))
+    result = await hass.config_entries.options.async_configure(result["flow_id"], as_form(OPTIONS))
     await hass.async_block_till_done()
     assert entry.runtime_data is coordinator
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {**OPTIONS, "show_effects": True}
+        result["flow_id"], as_form({**OPTIONS, "show_effects": True})
     )
     await hass.async_block_till_done()
     assert entry.options["show_effects"] is True
