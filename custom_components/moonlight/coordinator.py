@@ -60,13 +60,17 @@ from .models import (
     coerce_value,
     control_order,
     entity_platform,
+    frame_names,
     is_destructive,
+    is_lite,
     merge_uncovered,
     mirror_enabled,
     nav_roots,
+    page_allowed,
     parse_looks,
     parse_tree,
     rejection,
+    requested_frame,
     require_mac,
     root_module,
     subscription_frame,
@@ -107,12 +111,16 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
         self._commands_on_socket = False
         # The subscribe frame last sent on this socket. A full document that names new roots sends again.
         self._subscription_sent: dict[str, list[str]] | None = None
+        # True once a Lite entry has logged that its options name more pages than the board keeps.
+        self._reported_cap = False
         # (written value, value before the write, monotonic time). A document still carrying the old one is stale until _HOLD_SECONDS.
         self._held: dict[tuple[str, str], tuple[Any, Any, float]] = {}
         # Effect, modifier and layer types from GET /api/types. Empty until that read succeeds.
         self.catalog: tuple[dict[str, str], ...] = ()
         # False until GET /api/types has answered. A failure is tried again on the next socket connection.
         self._catalog_loaded = False
+        # The read runs beside the socket: a board takes seconds to answer it, and nothing else waits on it.
+        self._catalog_task: asyncio.Task[None] | None = None
         # Control defaults keyed by factory type. A reset writes one of these values.
         self.defaults: dict[str, dict[str, Any]] = {}
 
@@ -139,7 +147,6 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
                 ctype,
             )
         self.mac = dr.format_mac(system["mac"])
-        await self._async_load_catalog()
         return MoonLightData(
             system=system,
             modules=modules,
@@ -275,6 +282,19 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
         await self.client.async_patch_state(document)
         await self.async_refresh_tree()
 
+    def _async_start_catalog(self) -> None:
+        """Read the catalog beside the socket, once at a time, until a read has succeeded."""
+        if self._catalog_loaded or (self._catalog_task is not None and not self._catalog_task.done()):
+            return
+        self._catalog_task = self.config_entry.async_create_background_task(
+            self.hass, self._async_fetch_catalog(), name=f"moonlight catalog {self.host}"
+        )
+
+    async def _async_fetch_catalog(self) -> None:
+        await self._async_load_catalog()
+        if self._catalog_loaded:
+            self.async_set_updated_data(self.data)
+
     async def _async_load_catalog(self) -> None:
         """Effect, modifier and layer types. A failed read keeps the previous list.
 
@@ -331,32 +351,44 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
             return
         await self._async_reload_tree()
 
+    @property
+    def lite(self) -> bool:
+        """True when Lite mode applies to this device: see `is_lite`."""
+        return is_lite(self.config_entry.options, self.data.system if self.data else {})
+
     def section_enabled(self, name: str) -> bool:
-        """Control is always shown. Every other side-nav page waits for its option."""
+        """Control is always shown. Every other side-nav page waits for its option, and Lite mode leaves some out."""
         if name == "Control":
             return True
         key = SECTION_OPTIONS.get(name, CONF_SHOW_OTHER)
-        return self.config_entry.options.get(key) is True
+        return self.config_entry.options.get(key) is True and page_allowed(name, self.lite)
+
+    def _root_names(self) -> list[str]:
+        """The side-nav roots the last document listed."""
+        return [module.name for module in nav_roots(self.data.modules)] if self.data else []
 
     def _subscription_frame(self) -> dict[str, list[str]]:
         """Pages this entry shows. Other modules are named once a document has listed them."""
-        roots = [module.name for module in nav_roots(self.data.modules)] if self.data else []
-        return subscription_frame(self.config_entry.options, roots)
+        roots = self._root_names()
+        return subscription_frame(self.config_entry.options, roots, lite=self.lite)
 
     async def _async_send_subscription(self, ws: Any) -> None:
         """Send the subscribe frame when it differs from the one this socket already sent."""
         frame = self._subscription_frame()
         if frame == self._subscription_sent:
             return
-        names = len(frame["subscribe"]) + len(frame.get("only", ()))
-        if names > SUBSCRIPTION_NAMES:
-            _LOGGER.warning(
-                "MoonLight at %s:%s is asking for %s modules. This firmware keeps %s names and ignores the rest.",
-                self.host,
-                self.port,
-                names,
-                SUBSCRIPTION_NAMES,
-            )
+        if self.lite and not self._reported_cap:
+            asked = frame_names(requested_frame(self.config_entry.options, self._root_names(), lite=True))
+            if asked > SUBSCRIPTION_NAMES:
+                self._reported_cap = True
+                _LOGGER.warning(
+                    "MoonLight at %s:%s is in Lite mode and the options name %s modules. "
+                    "The firmware keeps %s names, so the last pages stay as outlines. Turn a page off in the options.",
+                    self.host,
+                    self.port,
+                    asked,
+                    SUBSCRIPTION_NAMES,
+                )
         self._subscription_sent = frame
         await ws.send_json(frame)
 
@@ -507,10 +539,7 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
                         )
                     self._async_set_connected(True)
                     self._retry_delay = RETRY_MIN_SECONDS
-                    if not self._catalog_loaded:
-                        await self._async_load_catalog()
-                        if self._catalog_loaded:
-                            self.async_set_updated_data(self.data)
+                    self._async_start_catalog()
                     async for message in ws:
                         if self._stop.is_set():
                             break

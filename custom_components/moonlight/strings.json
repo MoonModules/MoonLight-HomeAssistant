@@ -56,8 +56,9 @@
     "step": {
       "init": {
         "title": "MoonLight options",
-        "description": "Control is always shown. Turn a page on to add its device. System includes factory reset and the settings that can take the device off the network. Expert mode allows factory reset and formatting the SD card. Those buttons stay disabled until you enable each one on the device page.",
+        "description": "Control is always shown. Turn a page on to add its device. Lite mode keeps a board with little RAM inside what its socket can carry. System includes factory reset and the settings that can take the device off the network. Expert mode allows factory reset and formatting the SD card. Those buttons stay disabled until you enable each one on the device page.",
         "data": {
+          "lite_mode": "Lite mode",
           "show_layouts": "Layouts",
           "show_effects": "Effects",
           "show_drivers": "Drivers",
@@ -71,10 +72,15 @@
           "expert_mode": "Expert mode"
         },
         "data_description": {
+          "lite_mode": "Auto turns Lite mode on for a device that reports internal RAM. Lite mode leaves out System and Devices and allows eight modules.",
           "show_system": "Includes factory reset, the filesystem, and settings that can take the device off the network.",
           "expert_mode": "Required before a factory reset or an SD card format. The button must also be enabled on the device page."
         }
       }
+    },
+    "error": {
+      "lite_pages": "Lite mode does not carry System or Devices. Turn those pages off, or set Lite mode to off.",
+      "too_many_pages": "Lite mode carries eight modules. Turn a page off, or set Lite mode to off."
     }
   },
   "exceptions": {
@@ -196,6 +202,15 @@
           "name": "Module",
           "description": "The module whose children to remove."
         }
+      }
+    }
+  },
+  "selector": {
+    "lite_mode": {
+      "options": {
+        "auto": "Auto",
+        "on": "On",
+        "off": "Off"
       }
     }
   }

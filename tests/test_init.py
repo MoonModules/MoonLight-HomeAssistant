@@ -109,6 +109,55 @@ async def test_a_page_appears_when_its_option_is_on(hass, aioclient_mock) -> Non
         assert device.parent_device_id == endpoint.id
 
 
+async def test_a_board_is_lite_and_subscribes_without_the_large_lists(hass, aioclient_mock, moonlight_ws) -> None:
+    """A device that reports internal RAM leaves System out of the frame and out of its devices."""
+    board = system()
+    board["freeInternal"] = 95192
+    entry = await _setup(hass, aioclient_mock, system_body=board, options=PIPELINE)
+    assert entry.runtime_data.lite is True
+    assert {"subscribe": ["Control", "Drivers", "Layouts", "Effects"]} in moonlight_ws.sent
+    registry = dr.async_get(hass)
+    assert registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_System"), entry.entry_id) is None
+    assert registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_Layouts"), entry.entry_id) is not None
+
+
+async def test_lite_off_gives_a_board_the_system_page(hass, aioclient_mock, moonlight_ws) -> None:
+    """The option overrides what the device reports."""
+    board = system()
+    board["freeInternal"] = 95192
+    entry = await _setup(hass, aioclient_mock, system_body=board, options={**PIPELINE, "lite_mode": "off"})
+    assert entry.runtime_data.lite is False
+    assert {"subscribe": ["Control", "Drivers", "Layouts", "Effects", "System"]} in moonlight_ws.sent
+
+
+async def test_a_computer_asks_for_the_whole_tree_past_eight_names(hass, aioclient_mock, moonlight_ws) -> None:
+    """A device that reports no internal RAM is sent `*` when the pages need more than eight names."""
+    options = {
+        key: True
+        for key in (
+            "show_layouts",
+            "show_effects",
+            "show_drivers",
+            "show_system",
+            "show_files",
+            "show_network",
+            "show_devices",
+            "show_services",
+            "show_firmware",
+        )
+    }
+    entry = await _setup(hass, aioclient_mock, options=options)
+    assert entry.runtime_data.lite is False
+    assert {"subscribe": ["*"]} in moonlight_ws.sent
+
+
+async def test_the_catalog_loads_beside_the_socket(hass, aioclient_mock, moonlight_ws) -> None:
+    """Setup does not wait for GET /api/types, and the catalog is there once the read has answered."""
+    entry = await _setup(hass, aioclient_mock, options=PIPELINE)
+    assert entry.runtime_data.connected is True
+    assert entry.runtime_data.catalog
+
+
 async def test_older_firmware_keeps_commands_on_http(hass, aioclient_mock, moonlight_ws) -> None:
     """A version below 7.0.0 subscribes, and a control is still an HTTP post."""
     older = system()

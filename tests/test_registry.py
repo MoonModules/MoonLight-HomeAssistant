@@ -23,6 +23,7 @@ SECOND_MAC = "aa:bb:cc:dd:ee:11"
 
 # Every option the options flow asks for. The pages are off and expert mode is off unless a test turns one on.
 OPTIONS = {
+    "lite_mode": "auto",
     "show_layouts": False,
     "show_effects": False,
     "show_drivers": False,
@@ -553,13 +554,13 @@ async def test_presets_status_and_sensor_units_update_live(
 async def test_grid_pad_slots_and_truncated_subscriptions_keep_entities(
     hass, aioclient_mock, moonlight_ws
 ) -> None:
-    """Grid slot numbers stay pinned across earlier rows, and outlines beyond eight roots keep their controls."""
+    """Grid slot numbers stay pinned across earlier rows, and outlines beyond the eight names a Lite entry keeps keep their controls."""
     full_state = state()
     presets = next(c for c in full_state["modules"][0]["controls"] if c["name"] == "presets")
     presets["value"] = [
         {"id": 7, "slot": 4, "name": "Ember", "roles": ["effects"], "active": True},
     ]
-    for root_name in ("Files", "Network", "Devices", "Services", "Firmware"):
+    for root_name in ("Files", "Network", "Services", "Firmware", "Extra"):
         full_state["modules"].append(
             {
                 "name": root_name,
@@ -570,16 +571,17 @@ async def test_grid_pad_slots_and_truncated_subscriptions_keep_entities(
                 "controls": [{"name": "info", "type": "display", "value": root_name, "readonly": True}],
             }
         )
+    # Lite leaves out System and Devices. Control, Drivers, Layouts, Effects, Network, Services, Firmware and
+    # Files fill the eight names, so Extra, the ninth, is the outline.
     all_on = {
+        "lite_mode": "on",
         "show_layouts": True,
         "show_effects": True,
         "show_drivers": True,
-        "show_system": True,
-        "show_files": True,
         "show_network": True,
-        "show_devices": True,
         "show_services": True,
         "show_firmware": True,
+        "show_other": True,
     }
     mock_device(aioclient_mock, state_body=full_state)
     entry = MockConfigEntry(
@@ -596,10 +598,10 @@ async def test_grid_pad_slots_and_truncated_subscriptions_keep_entities(
     pad5 = _entity_id(hass, "button", f"{MAC}_pad_5")
     assert pad5 is not None
     registry.async_update_entity(pad5, new_entity_id="button.ember_pad", name="Ember Pad")
-    fw_info = _entity_id(hass, "sensor", f"{MAC}_Firmware_info")
-    assert fw_info is not None
+    extra_info = _entity_id(hass, "sensor", f"{MAC}_Extra_info")
+    assert extra_info is not None
 
-    # Firmware keeps only the first eight subscribed roots and sends Services and Firmware as outlines;
+    # Firmware keeps only the first eight subscribed roots and sends Extra as an outline;
     # meanwhile a driver preset is saved on slot 0 ahead of Ember on slot 4.
     outline_doc = deepcopy(full_state)
     outline_presets = next(c for c in outline_doc["modules"][0]["controls"] if c["name"] == "presets")
@@ -608,12 +610,12 @@ async def test_grid_pad_slots_and_truncated_subscriptions_keep_entities(
         {"id": 7, "slot": 4, "name": "Ember", "roles": ["effects"], "active": True},
     ]
     for mod in outline_doc["modules"]:
-        if mod["name"] in {"Services", "Firmware"}:
+        if mod["name"] == "Extra":
             mod.pop("controls", None)
     moonlight_ws.feed(outline_doc)
     await hass.async_block_till_done()
 
     assert _entity_id(hass, "button", f"{MAC}_pad_5") == "button.ember_pad"
     assert registry.async_get("button.ember_pad").name == "Ember Pad"
-    assert _entity_id(hass, "sensor", f"{MAC}_Firmware_info") == fw_info
-    assert hass.states.get(fw_info).state == "Firmware"
+    assert _entity_id(hass, "sensor", f"{MAC}_Extra_info") == extra_info
+    assert hass.states.get(extra_info).state == "Extra"

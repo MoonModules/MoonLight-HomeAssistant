@@ -33,6 +33,17 @@ SOCKET_COMMANDS_VERSION: Final = "7.0.0"
 # Firmware Subscription::kMaxModules. A subscribe frame can name this many modules; the rest are ignored.
 SUBSCRIPTION_NAMES: Final = 8
 
+# Lite mode keeps a board with little internal RAM inside what its socket can carry. "auto" reads the
+# device: a device that reports internal RAM is Lite, one that reports none (a computer or a container) is not.
+CONF_LITE_MODE: Final = "lite_mode"
+LITE_AUTO: Final = "auto"
+LITE_ON: Final = "on"
+LITE_OFF: Final = "off"
+
+# MoonShine/pipeline (System) and Discovery/devices (Devices) change every second and go out whole, 4 to 10 KB each.
+# Firmware HttpServerModule::kFrameBacklogMax is 8192 bytes: two such frames in one tick close the socket with 1006.
+LITE_EXCLUDED_PAGES: Final = frozenset({"System", "Devices"})
+
 # Reconnect delay doubles from this floor up to the ceiling.
 RETRY_MIN_SECONDS: Final = 1.0
 RETRY_MAX_SECONDS: Final = 30.0

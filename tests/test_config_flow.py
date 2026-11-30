@@ -145,6 +145,7 @@ async def test_expert_mode_is_an_option(hass, aioclient_mock) -> None:
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {
+            "lite_mode": "auto",
             "show_layouts": False,
             "show_effects": True,
             "show_drivers": False,
@@ -162,6 +163,75 @@ async def test_expert_mode_is_an_option(hass, aioclient_mock) -> None:
     assert entry.options["expert_mode"] is True
     assert entry.options["show_effects"] is True
     assert entry.options["show_system"] is False
+
+
+_PAGES_OFF = {
+    "show_layouts": False,
+    "show_effects": False,
+    "show_drivers": False,
+    "show_system": False,
+    "show_files": False,
+    "show_network": False,
+    "show_devices": False,
+    "show_services": False,
+    "show_firmware": False,
+    "show_other": False,
+    "expert_mode": False,
+}
+
+
+async def _submit(hass, entry, options):
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    return await hass.config_entries.options.async_configure(result["flow_id"], options)
+
+
+async def test_lite_refuses_system_and_devices(hass, aioclient_mock) -> None:
+    """Lite mode does not carry the pages with the large lists, so the form says so and keeps the entry as it was."""
+    mock_device(aioclient_mock)
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_HOST: HOST, CONF_PORT: PORT}, unique_id=MAC)
+    entry.add_to_hass(hass)
+    result = await _submit(hass, entry, {**_PAGES_OFF, "lite_mode": "on", "show_system": True})
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "lite_pages"}
+    assert "lite_mode" not in entry.options
+    result = await _submit(hass, entry, {**_PAGES_OFF, "lite_mode": "off", "show_system": True})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["show_system"] is True
+
+
+async def test_lite_refuses_more_than_eight_names(hass, aioclient_mock) -> None:
+    """Control, Drivers and six pages is eight names. Other modules adds a ninth when the device lists one."""
+    body = state()
+    body["modules"].append(
+        {"name": "Extra", "type": "Extra", "role": "generic", "enabled": True, "respectsEnabled": False, "controls": []}
+    )
+    board = system()
+    board["freeInternal"] = 95192
+    entry = await _setup_entry(hass, aioclient_mock, board, body)
+    pages = {
+        **_PAGES_OFF,
+        "lite_mode": "auto",
+        "show_layouts": True,
+        "show_effects": True,
+        "show_drivers": True,
+        "show_files": True,
+        "show_network": True,
+        "show_services": True,
+        "show_firmware": True,
+    }
+    result = await _submit(hass, entry, {**pages, "show_other": True})
+    assert result["errors"] == {"base": "too_many_pages"}
+    result = await _submit(hass, entry, pages)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def _setup_entry(hass, aioclient_mock, system_body, state_body):
+    mock_device(aioclient_mock, system_body=system_body, state_body=state_body)
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_HOST: HOST, CONF_PORT: PORT}, unique_id=MAC)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
 
 
 async def test_wled_discovery_warns_before_adding(hass, aioclient_mock) -> None:

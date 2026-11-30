@@ -16,9 +16,13 @@ from typing import Any
 from awesomeversion import AwesomeVersion
 
 from .const import (
+    CONF_LITE_MODE,
     CONF_SHOW_DRIVERS,
     CONF_SHOW_OTHER,
     LIGHT_CONTROLS,
+    LITE_AUTO,
+    LITE_EXCLUDED_PAGES,
+    LITE_ON,
     NAV_GROUPS,
     NUMBER_TYPES,
     PATH_MARK,
@@ -28,6 +32,7 @@ from .const import (
     SENSOR_TYPES,
     SKIP_TYPES,
     SOCKET_COMMANDS_VERSION,
+    SUBSCRIPTION_NAMES,
     TEXT_TYPES,
 )
 from .exceptions import MoonLightResponseError
@@ -377,17 +382,34 @@ def nav_roots(modules: dict[str, Module]) -> list[Module]:
     return sorted(roots, key=nav_sort_key)
 
 
-def subscription_frame(
-    options: Mapping[str, Any], root_names: Sequence[str] = ()
+def is_lite(options: Mapping[str, Any], system: Mapping[str, Any]) -> bool:
+    """True when Lite mode applies: the option says on, or says auto and the device reports internal RAM.
+
+    A computer or a container reports 0 for `freeInternal` and `freeHeap`. A board reports its free bytes.
+    """
+    mode = options.get(CONF_LITE_MODE, LITE_AUTO)
+    if mode != LITE_AUTO:
+        return mode == LITE_ON
+    return any(
+        isinstance(value, int) and not isinstance(value, bool) and value > 0
+        for value in (system.get("freeInternal"), system.get("freeHeap"))
+    )
+
+
+def page_allowed(name: str, lite: bool) -> bool:
+    """Lite mode leaves out the pages whose list controls outgrow the board's socket backlog."""
+    return not (lite and name in LITE_EXCLUDED_PAGES)
+
+
+def requested_frame(
+    options: Mapping[str, Any], root_names: Sequence[str] = (), *, lite: bool = False
 ) -> dict[str, list[str]]:
-    """The `/ws` frame for the pages this entry shows.
+    """The names the options ask for, before the firmware's eight-name limit applies.
 
     Control is named with its children. Drivers is named alone, so the light can
     read the palette without the driver cards, and with its children when that
     page is on. Each other page that is on is named with its children. A root the
-    nav does not list is named when Other modules is on.
-
-    Control and Drivers come first. The firmware keeps eight names and ignores the rest.
+    nav does not list is named when Other modules is on. Control and Drivers come first.
     """
     with_children = ["Control"]
     if options.get(CONF_SHOW_DRIVERS) is True:
@@ -396,7 +418,7 @@ def subscription_frame(
         if name in ("Control", "Drivers"):
             continue
         key = SECTION_OPTIONS.get(name)
-        if key is not None and options.get(key) is True:
+        if key is not None and options.get(key) is True and page_allowed(name, lite):
             with_children.append(name)
     if options.get(CONF_SHOW_OTHER) is True:
         named = set(with_children)
@@ -408,6 +430,32 @@ def subscription_frame(
     if options.get(CONF_SHOW_DRIVERS) is not True:
         frame["only"] = ["Drivers"]
     return frame
+
+
+def frame_names(frame: Mapping[str, Sequence[str]]) -> int:
+    """How many names the firmware must keep for this frame: `subscribe`, then `only`."""
+    return len(frame["subscribe"]) + len(frame.get("only", ()))
+
+
+def subscription_frame(
+    options: Mapping[str, Any], root_names: Sequence[str] = (), *, lite: bool = False
+) -> dict[str, list[str]]:
+    """The `/ws` frame for the pages this entry shows.
+
+    The firmware keeps eight names. A device with room for the whole tree is sent `*`
+    when the options need more. A Lite device keeps the first eight, and the options
+    form refuses to save a selection that needs more.
+    """
+    frame = requested_frame(options, root_names, lite=lite)
+    if frame_names(frame) <= SUBSCRIPTION_NAMES:
+        return frame
+    if not lite:
+        return {"subscribe": ["*"]}
+    only = frame.get("only", [])
+    kept: dict[str, list[str]] = {"subscribe": frame["subscribe"][: SUBSCRIPTION_NAMES - len(only)]}
+    if only:
+        kept["only"] = only
+    return kept
 
 
 def is_destructive(control: Control) -> bool:

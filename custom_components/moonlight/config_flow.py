@@ -18,12 +18,18 @@ from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import format_mac
+from homeassistant.helpers.selector import (
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .address import parse_address
 from .client import MoonLightClient
 from .const import (
     CONF_EXPERT_MODE,
+    CONF_LITE_MODE,
     CONF_SHOW_DEVICES,
     CONF_SHOW_DRIVERS,
     CONF_SHOW_EFFECTS,
@@ -37,9 +43,15 @@ from .const import (
     CONF_TLS,
     DEFAULT_PORT,
     DOMAIN,
+    LITE_AUTO,
+    LITE_EXCLUDED_PAGES,
+    LITE_OFF,
+    LITE_ON,
+    SECTION_OPTIONS,
+    SUBSCRIPTION_NAMES,
 )
 from .exceptions import MoonLightConnectionError, MoonLightError, MoonLightResponseError
-from .models import require_mac, supplement_system
+from .models import frame_names, is_lite, nav_roots, requested_frame, require_mac, supplement_system
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -228,20 +240,30 @@ def _option(options: dict[str, Any], key: str) -> bool:
 
 
 class MoonLightOptionsFlow(OptionsFlowWithReload):
-    """Which pages to show, and Expert mode. Control is always shown.
+    """Which pages to show, Lite mode and Expert mode. Control is always shown.
 
     A change to an option reloads the entry. The options decide which pages exist.
     """
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Pages default off. Expert mode defaults off."""
+        """Pages default off. Lite mode defaults to auto. Expert mode defaults off."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
-        options = self.config_entry.options
+            errors = self._errors(user_input)
+            if not errors:
+                return self.async_create_entry(data=user_input)
+        options = user_input or self.config_entry.options
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
                 {
+                    vol.Required(CONF_LITE_MODE, default=options.get(CONF_LITE_MODE, LITE_AUTO)): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[LITE_AUTO, LITE_ON, LITE_OFF],
+                            translation_key=CONF_LITE_MODE,
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
                     vol.Required(CONF_SHOW_LAYOUTS, default=_option(options, CONF_SHOW_LAYOUTS)): bool,
                     vol.Required(CONF_SHOW_EFFECTS, default=_option(options, CONF_SHOW_EFFECTS)): bool,
                     vol.Required(CONF_SHOW_DRIVERS, default=_option(options, CONF_SHOW_DRIVERS)): bool,
@@ -255,7 +277,22 @@ class MoonLightOptionsFlow(OptionsFlowWithReload):
                     vol.Required(CONF_EXPERT_MODE, default=_option(options, CONF_EXPERT_MODE)): bool,
                 }
             ),
+            errors=errors,
         )
+
+    def _errors(self, options: dict[str, Any]) -> dict[str, str]:
+        """A Lite selection must fit the board: no System or Devices, and no more names than the firmware keeps."""
+        coordinator = getattr(self.config_entry, "runtime_data", None)
+        data = getattr(coordinator, "data", None)
+        system = data.system if data is not None else {}
+        if not is_lite(options, system):
+            return {}
+        if any(options.get(SECTION_OPTIONS[name]) is True for name in LITE_EXCLUDED_PAGES):
+            return {"base": "lite_pages"}
+        roots = [module.name for module in nav_roots(data.modules)] if data is not None else []
+        if frame_names(requested_frame(options, roots, lite=True)) > SUBSCRIPTION_NAMES:
+            return {"base": "too_many_pages"}
+        return {}
 
 
 def _title(system: dict[str, Any], host: str) -> str:
