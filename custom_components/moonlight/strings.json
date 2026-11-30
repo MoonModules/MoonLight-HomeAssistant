@@ -1,0 +1,202 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "Add a MoonLight device",
+        "description": "A host name, an address, or an http:// or https:// URL with no path. Leave the port blank to use 80, or 443 when the URL is https. A number in the port field replaces that port.",
+        "data": {
+          "host": "Host",
+          "port": "Port"
+        },
+        "data_description": {
+          "host": "{example_name}, {example_http} or {example_https}",
+          "port": "Replaces the port from the URL. Blank uses 80, or 443 for https."
+        }
+      },
+      "zeroconf_confirm": {
+        "title": "MoonLight device found",
+        "description": "Add {name} to Home Assistant?"
+      },
+      "wled": {
+        "title": "WLED already discovered this device",
+        "description": "Home Assistant's WLED integration also finds {host}, because the board advertises _wled._tcp. Adding MoonLight as well creates a second light. Ignore that WLED discovery, or remove the WLED entry, when this device should be MoonLight only."
+      },
+      "reconfigure": {
+        "title": "Update the address",
+        "description": "A host name, an address, or an http:// or https:// URL with no path. The MAC must be the device this entry already is. Leave the port blank to use 80, or 443 when the URL is https.",
+        "data": {
+          "host": "Host",
+          "port": "Port"
+        },
+        "data_description": {
+          "port": "Replaces the port from the URL. Blank uses 80, or 443 for https."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "MoonLight did not answer. Check the host and port, and that the device is on.",
+      "invalid_response": "The host answered, but not with MoonLight's API. A board uses port 80. A computer uses port 8080.",
+      "invalid_host": "Enter a host name, an address, or an http:// or https:// URL with no path.",
+      "invalid_port": "The port must be from 1 to 65535.",
+      "unknown": "MoonLight could not be read. The log has the reason."
+    },
+    "abort": {
+      "already_configured": "This device is already added. Its address is updated.",
+      "cannot_connect": "MoonLight did not answer.",
+      "invalid_response": "The host answered, but not with MoonLight's API.",
+      "invalid_host": "The discovered address is not usable.",
+      "invalid_port": "The discovered port is not usable.",
+      "unknown": "MoonLight could not be read.",
+      "wrong_device": "That address is a different MoonLight device. Add it as a new device.",
+      "reconfigure_successful": "The address is updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "MoonLight options",
+        "description": "Control is always shown. Turn a page on to add its device. System includes factory reset and the settings that can take the device off the network. Expert mode allows factory reset and formatting the SD card. Those buttons stay disabled until you enable each one on the device page.",
+        "data": {
+          "show_layouts": "Layouts",
+          "show_effects": "Effects",
+          "show_drivers": "Drivers",
+          "show_system": "System",
+          "show_files": "File Manager",
+          "show_network": "Network",
+          "show_devices": "Devices",
+          "show_services": "Services",
+          "show_firmware": "Firmware",
+          "show_other": "Other modules",
+          "expert_mode": "Expert mode"
+        },
+        "data_description": {
+          "show_system": "Includes factory reset, the filesystem, and settings that can take the device off the network.",
+          "expert_mode": "Required before a factory reset or an SD card format. The button must also be enabled on the device page."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "command_failed": {
+      "message": "MoonLight refused {module} {control}: {error}."
+    },
+    "not_connected": {
+      "message": "MoonLight is not connected, so the change was not sent. {error}"
+    },
+    "unknown_look": {
+      "message": "MoonLight has no effect look named {name}. {error}"
+    },
+    "request_failed": {
+      "message": "MoonLight did not accept the change. {error}"
+    },
+    "expert_required": {
+      "message": "Turn on Expert mode in the MoonLight options before {module} {control}. Then enable the button on the device page."
+    },
+    "no_device": {
+      "message": "Choose a MoonLight device."
+    },
+    "entry_not_loaded": {
+      "message": "{title} is not loaded."
+    },
+    "value_not_json": {
+      "message": "The value must be JSON. {value} is not: {detail}."
+    },
+    "value_not_scalar": {
+      "message": "The value must be a JSON number, bool or string."
+    },
+    "module_change_failed": {
+      "message": "MoonLight refused to {action} {name}: {error}."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "connected": {
+        "name": "Connected"
+      }
+    },
+    "light": {
+      "light": {
+        "name": "Light"
+      }
+    }
+  },
+  "services": {
+    "set_control": {
+      "name": "Set a control",
+      "description": "Set one control. The value is JSON: 40, true, or \"Rainbow\".",
+      "fields": {
+        "module": {
+          "name": "Module",
+          "description": "The module name, as the card is titled."
+        },
+        "control": {
+          "name": "Control",
+          "description": "The control name, as the card labels it."
+        },
+        "value": {
+          "name": "Value",
+          "description": "JSON. A number is 40. A bool is true or false. Text is \"Rainbow\"."
+        }
+      }
+    },
+    "apply_look": {
+      "name": "Apply a look",
+      "description": "Apply one effect look by name.",
+      "fields": {
+        "look": {
+          "name": "Look",
+          "description": "The look's name, as the Control card lists it."
+        }
+      }
+    },
+    "add_module": {
+      "name": "Add a module",
+      "description": "Add a module under a parent. The device names it.",
+      "fields": {
+        "type": {
+          "name": "Type",
+          "description": "The module type, as the device lists it."
+        },
+        "parent": {
+          "name": "Parent",
+          "description": "The parent module's name."
+        }
+      }
+    },
+    "remove_module": {
+      "name": "Remove a module",
+      "description": "Remove a module and its children.",
+      "fields": {
+        "module": {
+          "name": "Module",
+          "description": "The module name, as the card is titled."
+        }
+      }
+    },
+    "replace_module": {
+      "name": "Replace a module",
+      "description": "Swap a module for another type in the same slot.",
+      "fields": {
+        "module": {
+          "name": "Module",
+          "description": "The module name, as the card is titled."
+        },
+        "type": {
+          "name": "Type",
+          "description": "The module type to put in that slot."
+        }
+      }
+    },
+    "clear_children": {
+      "name": "Clear a module's children",
+      "description": "Remove the children of a module and keep its own controls.",
+      "fields": {
+        "module": {
+          "name": "Module",
+          "description": "The module whose children to remove."
+        }
+      }
+    }
+  }
+}
