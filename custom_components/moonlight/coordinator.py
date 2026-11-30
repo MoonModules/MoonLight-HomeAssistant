@@ -64,6 +64,7 @@ from .models import (
     merge_uncovered,
     mirror_enabled,
     nav_roots,
+    parse_looks,
     parse_tree,
     rejection,
     require_mac,
@@ -150,6 +151,8 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
 
     def async_start(self) -> None:
         """Open the WebSocket and keep it open until unload."""
+        if self.hass.is_stopping:
+            return
         self._task = self.config_entry.async_create_background_task(
             self.hass,
             self._async_listen(),
@@ -167,8 +170,11 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
         task = self._task
         if task is not None:
             task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+            await asyncio.wait({task})
+            if not task.cancelled() and task.exception() is not None:
+                _LOGGER.debug(
+                    "MoonLight at %s:%s socket task ended with an error", self.host, self.port
+                )
             self._task = None
 
     async def async_set_control(self, module: str, control: str, value: Any) -> None:
@@ -587,7 +593,9 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
             sorted(payload)[:6],
         )
 
-    def _replace_tree(self, payload: dict[str, Any]) -> None:
+    def _replace_tree(
+        self, payload: dict[str, Any], *, full: bool = False
+    ) -> None:
         """Install a document. Pages the subscription did not name stay. An empty document keeps the tree."""
         parsed = parse_tree(payload)
         if parsed is None:
@@ -599,10 +607,30 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
             self.data.last_error = "state document with no modules"
             self.async_set_updated_data(self.data)
             return
-        modules, controls, looks, unknown = parsed
-        frame = self._subscription_frame()
-        covered = set(frame["subscribe"]) | set(frame.get("only", ()))
-        merge_uncovered(self.data.modules, self.data.controls, modules, controls, covered)
+        modules, controls, _, unknown = parsed
+        # The document answers the frame this socket sent. Options changed since then take
+        # effect at the next subscribe, so only the modules that frame covered are replaced.
+        if full:
+            covered = {"*"}
+            only: set[str] = set()
+        else:
+            sent = self._subscription_sent or {}
+            requested = list(sent.get("subscribe", ()))
+            if "*" in requested:
+                covered = {"*"}
+                only = set()
+            else:
+                # Firmware stores eight names: `subscribe` first, then `only`.
+                # The rest arrive as outlines.
+                taken = requested[:SUBSCRIPTION_NAMES]
+                covered = set(taken)
+                room = max(0, SUBSCRIPTION_NAMES - len(taken))
+                only = set(list(sent.get("only", ()))[:room])
+        merge_uncovered(
+            self.data.modules, self.data.controls, modules, controls, covered, only
+        )
+        presets = controls.get((PRESET_MODULE, PRESET_CONTROL))
+        looks = parse_looks(presets.value if presets is not None else None)
         seen = self.data.unknown_types
         for ctype in sorted(unknown - seen):
             _LOGGER.warning(
@@ -620,9 +648,6 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
         self._apply_held()
         self.async_set_updated_data(self.data)
         self.async_sync_devices()
-        name = self._device_name()
-        if name and self.config_entry.title != name:
-            self.hass.config_entries.async_update_entry(self.config_entry, title=name)
 
     async def _async_reload_tree(self) -> None:
         """Read `/api/state` again. Older firmware has no `resync` frame."""
@@ -636,7 +661,7 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
                 err,
             )
             return
-        self._replace_tree(state)
+        self._replace_tree(state, full=True)
 
     async def _async_send_json(self, payload: dict[str, Any]) -> bool:
         """Send one object on the open socket. False when the socket cannot take it."""

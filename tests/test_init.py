@@ -10,6 +10,7 @@ from custom_components.moonlight.const import DOMAIN, HEARTBEAT_SECONDS
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, UrlManager
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -70,17 +71,16 @@ async def test_a_control_document_keeps_effects_for_when_that_page_is_turned_on(
     assert "Effects" in entry.runtime_data.data.modules
     registry = dr.async_get(hass)
     assert registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_Effects"), entry.entry_id) is None
-    # A new title reloads the entry. The document must be applied to the tree already held.
-    object.__setattr__(entry, "title", "MM-abcd")
     moonlight_ws.feed(_named_pages("Control", "Drivers"))
     await hass.async_block_till_done()
     assert "Effects" in entry.runtime_data.data.modules
     assert "Layer" in entry.runtime_data.data.modules
     assert registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_Effects"), entry.entry_id) is None
-    # The options listener reloads the entry. The coordinator reads the option as it stands.
+    # The options flow reloads the entry. The socket subscribes again with the option on.
     object.__setattr__(entry, "options", MappingProxyType({"show_effects": True}))
     entry.runtime_data.async_sync_devices()
     assert registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_Effects"), entry.entry_id) is not None
+    await entry.runtime_data._async_send_subscription(entry.runtime_data._ws)
     moonlight_ws.feed(_named_pages("Control", "Drivers"))
     await hass.async_block_till_done()
     assert "Effects" not in entry.runtime_data.data.modules
@@ -169,3 +169,27 @@ async def test_a_dropped_socket_marks_entities_unavailable(hass, aioclient_mock,
     await hass.async_block_till_done()
     assert hass.states.get("light.mm_abcd_control_light").state == "unavailable"
     assert hass.states.get("binary_sensor.mm_abcd_connected").state == "off"
+
+
+
+async def test_a_document_answering_an_older_subscription_keeps_the_pages_it_did_not_name(
+    hass, aioclient_mock, moonlight_ws
+) -> None:
+    """Effects is turned on after the socket subscribed.
+
+    The Control-only document answers that older frame, so Effects and its rows stay.
+    """
+    entry = await _setup(hass, aioclient_mock)
+    coordinator = entry.runtime_data
+    registry = er.async_get(hass)
+    hass.config_entries.async_update_entry(entry, options={"show_effects": True})
+    coordinator.async_set_updated_data(coordinator.data)
+    await hass.async_block_till_done()
+    speed = registry.async_get_entity_id("number", DOMAIN, f"{MAC}_Pulse_speed")
+    assert speed is not None
+    moonlight_ws.feed(_named_pages("Control"))
+    await hass.async_block_till_done()
+    assert "Effects" in coordinator.data.modules
+    speed_id = f"{MAC}_Pulse_speed"
+    assert registry.async_get_entity_id("number", DOMAIN, speed_id) == speed
+    assert hass.states.get(speed).state == "60.0"

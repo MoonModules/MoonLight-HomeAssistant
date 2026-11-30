@@ -180,6 +180,29 @@ async def test_wled_discovery_warns_before_adding(hass, aioclient_mock) -> None:
     assert result["result"].unique_id == MAC
 
 
+async def test_reconfigure_moves_the_address_and_keeps_the_users_title(hass, aioclient_mock) -> None:
+    """A new address for the same MAC changes the host. The user's title stays."""
+    new_host = "192.0.2.20"
+    mock_device(aioclient_mock, host=new_host)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_HOST: HOST, CONF_PORT: PORT},
+        unique_id=MAC,
+        title="Desk",
+    )
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: new_host, CONF_PORT: PORT}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_HOST] == new_host
+    assert entry.title == "Desk"
+
+
 async def test_reconfigure_rejects_a_different_device(hass, aioclient_mock) -> None:
     """A new address must be the same MAC."""
     other = system()

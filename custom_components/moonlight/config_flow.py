@@ -9,7 +9,11 @@ import logging
 from typing import Any
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import (
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -133,7 +137,6 @@ class MoonLightConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._abort_if_unique_id_mismatch(reason="wrong_device")
                 return self.async_update_reload_and_abort(
                     entry,
-                    title=_title(system, host),
                     data_updates=_address(host, port, tls),
                 )
         return self.async_show_form(
@@ -224,8 +227,11 @@ def _option(options: dict[str, Any], key: str) -> bool:
     return options.get(key) is True
 
 
-class MoonLightOptionsFlow(OptionsFlow):
-    """Which pages to show, and Expert mode. Control is always shown."""
+class MoonLightOptionsFlow(OptionsFlowWithReload):
+    """Which pages to show, and Expert mode. Control is always shown.
+
+    A change to an option reloads the entry. The options decide which pages exist.
+    """
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Pages default off. Expert mode defaults off."""
