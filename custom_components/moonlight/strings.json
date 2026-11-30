@@ -56,8 +56,9 @@
     "step": {
       "init": {
         "title": "MoonLight options",
-        "description": "Control is always shown. Turn a page on to add its device. System includes factory reset and the settings that can take the device off the network. Expert mode allows factory reset and formatting the SD card. Those buttons stay disabled until you enable each one on the device page.",
+        "description": "Control is always shown. Turning a page on adds its device, and the entry reloads.",
         "data": {
+          "lite_mode": "Lite mode",
           "show_layouts": "Layouts",
           "show_effects": "Effects",
           "show_drivers": "Drivers",
@@ -71,10 +72,29 @@
           "expert_mode": "Expert mode"
         },
         "data_description": {
-          "show_system": "Includes factory reset, the filesystem, and settings that can take the device off the network.",
-          "expert_mode": "Required before a factory reset or an SD card format. The button must also be enabled on the device page."
+          "lite_mode": "Auto turns Lite mode on for a board with little RAM. Lite mode leaves out System and Devices and keeps to eight modules.",
+          "show_layouts": "Where each light sits in space, for matrices and shaped installations.",
+          "show_effects": "The effect layers that drive the lights. The Effects card needs this page.",
+          "show_drivers": "The LED outputs. The light reads its palette from this page, even when the page is hidden.",
+          "show_system": "Factory reset, the filesystem, and settings that can take the device off the network.",
+          "show_files": "Browse, edit and upload files on the device.",
+          "show_network": "WiFi, Ethernet, MQTT, and finding other devices.",
+          "show_devices": "Discovery of other devices on the network. Lite mode leaves it out.",
+          "show_services": "Hardware that is not lighting, such as a microphone or a sensor.",
+          "show_firmware": "The firmware version and updates over the air.",
+          "show_other": "Modules that the pages above do not name, such as a root a newer firmware adds.",
+          "expert_mode": "Allows factory reset and formatting the SD card. Each button also needs enabling on the device page."
+        },
+        "sections": {
+          "pages": {
+            "name": "Pages"
+          }
         }
       }
+    },
+    "error": {
+      "lite_pages": "Lite mode does not carry System or Devices. Turn those pages off, or set Lite mode to off.",
+      "too_many_pages": "Lite mode carries eight modules. Turn a page off, or set Lite mode to off."
     }
   },
   "exceptions": {
@@ -196,6 +216,15 @@
           "name": "Module",
           "description": "The module whose children to remove."
         }
+      }
+    }
+  },
+  "selector": {
+    "lite_mode": {
+      "options": {
+        "auto": "Auto",
+        "on": "On",
+        "off": "Off"
       }
     }
   }

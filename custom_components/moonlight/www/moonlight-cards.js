@@ -833,8 +833,12 @@ function effectsDeviceIdFrom(devices, controlDeviceId) {
       )
     : null;
   if (byId) return byId;
+  // Without the identifier, the name: "<instance> Effects", where "<instance> Control" is the Control device's name.
+  const controlName = control.name_by_user || control.name || "";
+  const instance = controlName.endsWith(" Control") ? controlName.slice(0, -" Control".length) : "";
+  const effectsName = instance ? `${instance} Effects` : "Effects";
   return (
-    siblings.find((id) => (devices[id].name_by_user || devices[id].name) === "Effects") || null
+    siblings.find((id) => (devices[id].name_by_user || devices[id].name) === effectsName) || null
   );
 }
 

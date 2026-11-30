@@ -7,7 +7,9 @@ A control the device removes is removed here too.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from homeassistant.const import EntityCategory
@@ -17,6 +19,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import slugify
 
 from .const import DOMAIN, PATH_MARK
 from .coordinator import MoonLightConfigEntry, MoonLightCoordinator
@@ -33,23 +36,29 @@ from .models import Control, card_path, entity_name, is_destructive
 _MODE_USER = 0
 
 
-@callback
-def async_drop_entity(hass: HomeAssistant, entity: Entity) -> None:
-    """Remove an entity whose control left the tree, with its registry entry.
+def object_id_for(device_info: Mapping[str, Any], name: str) -> str:
+    """`<device name> <entity name>` as the suggested entity id.
 
-    `Entity.async_remove` is a coroutine, so a callback cannot await it. Removing the
-    registry entry removes the entity and its state, which is how Home Assistant drops an
-    entity that its integration no longer provides. Every entity here has a unique id, so
-    each has a registry entry, including one created disabled. The entry is found by that
-    unique id: a disabled entity is never added, so it keeps the entity id it was created
-    with, and a user may have renamed the entry since.
+    Home Assistant prefixes a child device's parent name to a generated entity id. The instance name
+    already leads the device name, so the suggestion carries it once and the prefix never doubles.
     """
-    if entity.entity_id is None:
-        return
-    registry = er.async_get(hass)
-    domain = entity.entity_id.partition(".")[0]
-    if entity_id := registry.async_get_entity_id(domain, DOMAIN, entity.unique_id):
-        registry.async_remove(entity_id)
+    return f"{device_info['name']} {name}"
+
+
+def _with_suggested_ids[E: Entity](platform: str, entities: list[E]) -> list[E]:
+    """Set each entity's id from its suggested object id, so the instance name appears once.
+
+    Home Assistant prefixes a child device's parent name to a generated entity id. An entity id set
+    before the entity is added is taken as the suggestion and is not prefixed.
+    """
+    for entity in entities:
+        entity.entity_id = f"{platform}.{slugify(entity.suggested_object_id)}"
+    return entities
+
+
+def control_unique_id(mac: str, module: str, control: str) -> str:
+    """`{mac}_{module}_{control}`. The cards match `module` and `control` on the state, not this id."""
+    return f"{mac}_{module}_{control}"
 
 
 class MoonLightEntity(CoordinatorEntity[MoonLightCoordinator]):
@@ -62,22 +71,24 @@ class MoonLightEntity(CoordinatorEntity[MoonLightCoordinator]):
         super().__init__(coordinator)
         self._module = module
         self._control = control
-        # `{mac}_{module}_{control}`. The cards match `module` and `control` on the state, not this id.
-        self._attr_unique_id = f"{coordinator.mac}_{module}_{control}"
+        self._attr_unique_id = control_unique_id(coordinator.mac, module, control)
         current = coordinator.control(module, control)
         self._attr_name = entity_name(coordinator.data.modules, current) if current is not None else control
         self._attr_device_info = coordinator.async_device_info(module)
         if current is not None:
             self._apply_registry_hints(current)
 
+    @property
+    def suggested_object_id(self) -> str:
+        """The entity id is `<device name> <entity name>`, see `object_id_for`."""
+        return object_id_for(self._attr_device_info, self._attr_name)
+
     @callback
     def _handle_coordinator_update(self) -> None:
-        """A new tree can move a card, which changes the entity's name and its device."""
+        """A new tree can move a card, which changes the entity's name."""
         current = self.control
         if current is not None:
             self._attr_name = entity_name(self.coordinator.data.modules, current)
-            self._attr_device_info = self.coordinator.async_device_info(current.module)
-            self._apply_registry_hints(current)
         super()._handle_coordinator_update()
 
     @property
@@ -193,13 +204,45 @@ def home_assistant_error(
     )
 
 
-def async_setup_control_platform(
+@dataclass(frozen=True, slots=True)
+class WantedEntity:
+    """One entity a platform wants in the registry, and the module whose device holds it."""
+
+    module: str | None
+    build: Callable[[], Entity]
+    original_name: str | None = None
+
+
+type Wanted = dict[str, WantedEntity]
+
+
+def control_entities(
+    coordinator: MoonLightCoordinator,
     platform: str,
     entity_type: Callable[[MoonLightCoordinator, Control], MoonLightEntity],
-) -> Callable[[HomeAssistant, MoonLightConfigEntry, AddEntitiesCallback], None]:
-    """Build `async_setup_entry` for a platform whose entities come from the tree.
+) -> Wanted:
+    """One entity per control the tree shows on this platform, keyed by unique id."""
+    return {
+        control_unique_id(coordinator.mac, item.module, item.name): WantedEntity(
+            module=item.module,
+            build=partial(entity_type, coordinator, item),
+            original_name=entity_name(coordinator.data.modules, item),
+        )
+        for item in coordinator.controls_for(platform)
+    }
 
-    A later full document adds entities that appeared and removes ones that disappeared.
+
+def async_setup_synced_platform(
+    platform: str,
+    provide: Callable[[MoonLightCoordinator], Wanted],
+) -> Callable[[HomeAssistant, MoonLightConfigEntry, AddEntitiesCallback], Any]:
+    """Build `async_setup_entry` for a platform whose entities come from the device's tree.
+
+    `provide` returns the entities that should exist now, keyed by unique id. Each sync
+    adds the ones that appeared, removes the registry rows of the ones that are not
+    provided, and moves every remaining row (enabled or disabled) onto the device its
+    module sits on now. The registry is the record, so a row left by an earlier run goes
+    at load, and a user's name, entity id and areas stay on every row that remains.
     """
 
     async def async_setup_entry(
@@ -208,24 +251,48 @@ def async_setup_control_platform(
         async_add_entities: AddEntitiesCallback,
     ) -> None:
         coordinator = entry.runtime_data
-        known: dict[str, MoonLightEntity] = {}
+        registry = er.async_get(hass)
+        added: set[str] = set()
 
         @callback
         def _sync() -> None:
-            current = {f"{coordinator.mac}_{item.module}_{item.name}": item for item in coordinator.controls_for(platform)}
-            for unique_id in [uid for uid in known if uid not in current]:
-                async_drop_entity(hass, known.pop(unique_id))
-            added: list[MoonLightEntity] = []
-            for unique_id, control in current.items():
-                if unique_id in known:
+            wanted = provide(coordinator)
+            for row in er.async_entries_for_config_entry(registry, entry.entry_id):
+                if row.domain != platform:
                     continue
-                entity = entity_type(coordinator, control)
-                known[unique_id] = entity
-                added.append(entity)
-            if added:
-                async_add_entities(added)
+                spec = wanted.get(row.unique_id)
+                if spec is None:
+                    registry.async_remove(row.entity_id)
+                    continue
+                changes: dict[str, Any] = {}
+                device_id = coordinator.async_device_id(spec.module)
+                if device_id is not None and device_id != row.device_id:
+                    changes["device_id"] = device_id
+                if (
+                    row.disabled
+                    and spec.original_name is not None
+                    and spec.original_name != row.original_name
+                ):
+                    changes["original_name"] = spec.original_name
+                if changes:
+                    registry.async_update_entity(row.entity_id, **changes)
+            added.intersection_update(wanted)
+            fresh = [unique_id for unique_id in wanted if unique_id not in added]
+            added.update(fresh)
+            if fresh:
+                async_add_entities(_with_suggested_ids(platform, [wanted[unique_id].build() for unique_id in fresh]))
 
         entry.async_on_unload(coordinator.async_add_listener(_sync))
         _sync()
 
     return async_setup_entry
+
+
+def async_setup_control_platform(
+    platform: str,
+    entity_type: Callable[[MoonLightCoordinator, Control], MoonLightEntity],
+) -> Callable[[HomeAssistant, MoonLightConfigEntry, AddEntitiesCallback], Any]:
+    """Build `async_setup_entry` for a platform whose entities are the tree's controls alone."""
+    return async_setup_synced_platform(
+        platform, lambda coordinator: control_entities(coordinator, platform, entity_type)
+    )

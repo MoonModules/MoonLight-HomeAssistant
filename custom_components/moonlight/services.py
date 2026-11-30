@@ -32,6 +32,7 @@ from .const import (
     SERVICE_REPLACE_MODULE,
     SERVICE_SET_CONTROL,
 )
+from .coordinator import MoonLightCoordinator
 from .entity import home_assistant_error
 from .exceptions import MoonLightConnectionError, MoonLightError
 
@@ -86,63 +87,61 @@ _REPLACE_SCHEMA = vol.Schema(
 
 
 def async_setup_services(hass: HomeAssistant) -> None:
-    """Register the actions. A second config entry does not register them again."""
-    if hass.services.has_service(DOMAIN, SERVICE_SET_CONTROL):
-        return
+    """Register the actions once, from `async_setup`."""
 
     async def _set_control(call: ServiceCall) -> None:
         value = _parse_value(call.data[ATTR_VALUE])
-        for coordinator in await _coordinators(hass, call):
-            try:
-                await coordinator.async_set_control(call.data[ATTR_MODULE], call.data[ATTR_CONTROL], value)
-            except MoonLightError as err:
-                raise home_assistant_error(
-                    err,
-                    module=call.data[ATTR_MODULE],
-                    control=call.data[ATTR_CONTROL],
-                ) from err
+        coordinator = await _coordinator(hass, call)
+        try:
+            await coordinator.async_set_control(call.data[ATTR_MODULE], call.data[ATTR_CONTROL], value)
+        except MoonLightError as err:
+            raise home_assistant_error(
+                err,
+                module=call.data[ATTR_MODULE],
+                control=call.data[ATTR_CONTROL],
+            ) from err
 
     async def _apply_look(call: ServiceCall) -> None:
         name = call.data[ATTR_LOOK]
-        for coordinator in await _coordinators(hass, call):
-            try:
-                await coordinator.async_apply_look(name)
-            except MoonLightError as err:
-                raise home_assistant_error(err, look=name) from err
+        coordinator = await _coordinator(hass, call)
+        try:
+            await coordinator.async_apply_look(name)
+        except MoonLightError as err:
+            raise home_assistant_error(err, look=name) from err
 
     async def _add_module(call: ServiceCall) -> None:
         type_name = call.data[ATTR_TYPE]
         parent = call.data[ATTR_PARENT]
-        for coordinator in await _coordinators(hass, call):
-            try:
-                await coordinator.async_add_module(type_name, parent)
-            except MoonLightError as err:
-                raise _module_error(err, "add", f"{type_name} under {parent}") from err
+        coordinator = await _coordinator(hass, call)
+        try:
+            await coordinator.async_add_module(type_name, parent)
+        except MoonLightError as err:
+            raise _module_error(err, "add", f"{type_name} under {parent}") from err
 
     async def _remove_module(call: ServiceCall) -> None:
         name = call.data[ATTR_MODULE]
-        for coordinator in await _coordinators(hass, call):
-            try:
-                await coordinator.async_remove_module(name)
-            except MoonLightError as err:
-                raise _module_error(err, "remove", name) from err
+        coordinator = await _coordinator(hass, call)
+        try:
+            await coordinator.async_remove_module(name)
+        except MoonLightError as err:
+            raise _module_error(err, "remove", name) from err
 
     async def _replace_module(call: ServiceCall) -> None:
         name = call.data[ATTR_MODULE]
         type_name = call.data[ATTR_TYPE]
-        for coordinator in await _coordinators(hass, call):
-            try:
-                await coordinator.async_replace_module(name, type_name)
-            except MoonLightError as err:
-                raise _module_error(err, "replace", f"{name} with {type_name}") from err
+        coordinator = await _coordinator(hass, call)
+        try:
+            await coordinator.async_replace_module(name, type_name)
+        except MoonLightError as err:
+            raise _module_error(err, "replace", f"{name} with {type_name}") from err
 
     async def _clear_children(call: ServiceCall) -> None:
         name = call.data[ATTR_MODULE]
-        for coordinator in await _coordinators(hass, call):
-            try:
-                await coordinator.async_clear_children(name)
-            except MoonLightError as err:
-                raise _module_error(err, "clear", name) from err
+        coordinator = await _coordinator(hass, call)
+        try:
+            await coordinator.async_clear_children(name)
+        except MoonLightError as err:
+            raise _module_error(err, "clear", name) from err
 
     hass.services.async_register(DOMAIN, SERVICE_SET_CONTROL, _set_control, schema=_SET_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_APPLY_LOOK, _apply_look, schema=_LOOK_SCHEMA)
@@ -152,15 +151,11 @@ def async_setup_services(hass: HomeAssistant) -> None:
     hass.services.async_register(DOMAIN, SERVICE_CLEAR_CHILDREN, _clear_children, schema=_REMOVE_SCHEMA)
 
 
-async def _coordinators(hass: HomeAssistant, call: ServiceCall) -> list[Any]:
-    """The loaded entries the call targets. No target is an error, not a guess."""
-    # Imported lazily: the service module is loaded from async_setup, before entries exist.
-    from .coordinator import MoonLightCoordinator
-
+async def _coordinator(hass: HomeAssistant, call: ServiceCall) -> MoonLightCoordinator:
+    """The loaded entry that owns the call's one device. No target is an error, not a guess."""
     entry_ids = await service.async_extract_config_entry_ids(call)
     if not entry_ids:
         raise ServiceValidationError(translation_domain=DOMAIN, translation_key="no_device")
-    found: list[MoonLightCoordinator] = []
     for entry_id in entry_ids:
         entry = hass.config_entries.async_get_entry(entry_id)
         if entry is None or entry.domain != DOMAIN:
@@ -171,10 +166,8 @@ async def _coordinators(hass: HomeAssistant, call: ServiceCall) -> list[Any]:
                 translation_key="entry_not_loaded",
                 translation_placeholders={"title": entry.title},
             )
-        found.append(entry.runtime_data)
-    if not found:
-        raise ServiceValidationError(translation_domain=DOMAIN, translation_key="no_device")
-    return found
+        return entry.runtime_data
+    raise ServiceValidationError(translation_domain=DOMAIN, translation_key="no_device")
 
 
 def _module_error(err: MoonLightError, action: str, name: str) -> HomeAssistantError:

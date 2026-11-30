@@ -8,6 +8,7 @@ and on one button per pad.
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any
 
 from homeassistant.components.light import (
@@ -17,12 +18,18 @@ from homeassistant.components.light import (
     LightEntity,
     LightEntityFeature,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import MoonLightConfigEntry, MoonLightCoordinator
-from .entity import home_assistant_error
+from .entity import (
+    Wanted,
+    WantedEntity,
+    async_setup_synced_platform,
+    home_assistant_error,
+    object_id_for,
+)
 from .exceptions import MoonLightCommandError, MoonLightError
 from .models import Control
 
@@ -34,13 +41,29 @@ _FADER = "fader1"
 _ENCODER = "encoder1"
 
 
+def _device_module(coordinator: MoonLightCoordinator) -> str | None:
+    if coordinator.module(_CONTROL) is not None:
+        return _CONTROL
+    return None
+
+
+def _provide(coordinator: MoonLightCoordinator) -> Wanted:
+    """The one light for the endpoint, sitting on Control when that card exists."""
+    return {
+        MoonLightLight.unique_id_for(coordinator.mac): WantedEntity(
+            module=_device_module(coordinator),
+            build=partial(MoonLightLight, coordinator),
+        )
+    }
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: MoonLightConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the one light for the endpoint."""
-    async_add_entities([MoonLightLight(entry.runtime_data)])
+    await async_setup_synced_platform("light", _provide)(hass, entry, async_add_entities)
 
 
 class MoonLightLight(CoordinatorEntity[MoonLightCoordinator], LightEntity):
@@ -54,20 +77,18 @@ class MoonLightLight(CoordinatorEntity[MoonLightCoordinator], LightEntity):
     def __init__(self, coordinator: MoonLightCoordinator) -> None:
         """Bind the light to the Control device when that card exists."""
         super().__init__(coordinator)
-        # `{mac}_light`. The Lovelace cards are given this entity and find the desk from its device.
-        self._attr_unique_id = f"{coordinator.mac}_light"
-        self._attr_device_info = coordinator.async_device_info(self._device_module())
+        self._attr_unique_id = self.unique_id_for(coordinator.mac)
+        self._attr_device_info = coordinator.async_device_info(_device_module(coordinator))
 
-    def _device_module(self) -> str | None:
-        if self.coordinator.module(_CONTROL) is not None:
-            return _CONTROL
-        return None
+    @property
+    def suggested_object_id(self) -> str:
+        """The entity id is `<device name> Light`, see `object_id_for`."""
+        return object_id_for(self._attr_device_info, "Light")
 
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Follow Control if that card appears after setup."""
-        self._attr_device_info = self.coordinator.async_device_info(self._device_module())
-        super()._handle_coordinator_update()
+    @staticmethod
+    def unique_id_for(mac: str) -> str:
+        """`{mac}_light`. The Lovelace cards are given this entity and find the desk from its device."""
+        return f"{mac}_light"
 
     def _slot(self, name: str, fallback_module: str, fallback: str) -> Control | None:
         """The desk slot, or the control it drives when this firmware has no desk."""

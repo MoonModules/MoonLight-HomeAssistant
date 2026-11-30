@@ -10,6 +10,7 @@ from custom_components.moonlight.const import DOMAIN, HEARTBEAT_SECONDS
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, UrlManager
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -22,6 +23,10 @@ PIPELINE = {
     "show_drivers": True,
     "show_system": True,
 }
+
+
+def _entity_id(hass, platform: str, unique_id: str) -> str | None:
+    return er.async_get(hass).async_get_entity_id(platform, DOMAIN, unique_id)
 
 
 async def _setup(hass, aioclient_mock, system_body=None, state_body=None, options=None, title="Mock Title"):
@@ -52,6 +57,7 @@ async def test_setup_subscribes_and_orders_devices_like_the_nav(hass, aioclient_
     control = registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_Control"), entry.entry_id)
     assert control is not None
     assert control.parent_device_id == endpoint.id
+    assert control.name == "MM-abcd Control"
     for root in ("Layouts", "Effects", "Drivers", "System"):
         assert registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_{root}"), entry.entry_id) is None
     assert registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_Pulse"), entry.entry_id) is None
@@ -70,17 +76,16 @@ async def test_a_control_document_keeps_effects_for_when_that_page_is_turned_on(
     assert "Effects" in entry.runtime_data.data.modules
     registry = dr.async_get(hass)
     assert registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_Effects"), entry.entry_id) is None
-    # A new title reloads the entry. The document must be applied to the tree already held.
-    object.__setattr__(entry, "title", "MM-abcd")
     moonlight_ws.feed(_named_pages("Control", "Drivers"))
     await hass.async_block_till_done()
     assert "Effects" in entry.runtime_data.data.modules
     assert "Layer" in entry.runtime_data.data.modules
     assert registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_Effects"), entry.entry_id) is None
-    # The options listener reloads the entry. The coordinator reads the option as it stands.
+    # The options flow reloads the entry. The socket subscribes again with the option on.
     object.__setattr__(entry, "options", MappingProxyType({"show_effects": True}))
     entry.runtime_data.async_sync_devices()
     assert registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_Effects"), entry.entry_id) is not None
+    await entry.runtime_data._async_send_subscription(entry.runtime_data._ws)
     moonlight_ws.feed(_named_pages("Control", "Drivers"))
     await hass.async_block_till_done()
     assert "Effects" not in entry.runtime_data.data.modules
@@ -107,6 +112,55 @@ async def test_a_page_appears_when_its_option_is_on(hass, aioclient_mock) -> Non
         device = registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_{root}"), entry.entry_id)
         assert device is not None
         assert device.parent_device_id == endpoint.id
+
+
+async def test_a_board_is_lite_and_subscribes_without_the_large_lists(hass, aioclient_mock, moonlight_ws) -> None:
+    """A device that reports internal RAM leaves System out of the frame and out of its devices."""
+    board = system()
+    board["freeInternal"] = 95192
+    entry = await _setup(hass, aioclient_mock, system_body=board, options=PIPELINE)
+    assert entry.runtime_data.lite is True
+    assert {"subscribe": ["Control", "Drivers", "Layouts", "Effects"]} in moonlight_ws.sent
+    registry = dr.async_get(hass)
+    assert registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_System"), entry.entry_id) is None
+    assert registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_Layouts"), entry.entry_id) is not None
+
+
+async def test_lite_off_gives_a_board_the_system_page(hass, aioclient_mock, moonlight_ws) -> None:
+    """The option overrides what the device reports."""
+    board = system()
+    board["freeInternal"] = 95192
+    entry = await _setup(hass, aioclient_mock, system_body=board, options={**PIPELINE, "lite_mode": "off"})
+    assert entry.runtime_data.lite is False
+    assert {"subscribe": ["Control", "Drivers", "Layouts", "Effects", "System"]} in moonlight_ws.sent
+
+
+async def test_a_computer_asks_for_the_whole_tree_past_eight_names(hass, aioclient_mock, moonlight_ws) -> None:
+    """A device that reports no internal RAM is sent `*` when the pages need more than eight names."""
+    options = {
+        key: True
+        for key in (
+            "show_layouts",
+            "show_effects",
+            "show_drivers",
+            "show_system",
+            "show_files",
+            "show_network",
+            "show_devices",
+            "show_services",
+            "show_firmware",
+        )
+    }
+    entry = await _setup(hass, aioclient_mock, options=options)
+    assert entry.runtime_data.lite is False
+    assert {"subscribe": ["*"]} in moonlight_ws.sent
+
+
+async def test_the_catalog_loads_beside_the_socket(hass, aioclient_mock, moonlight_ws) -> None:
+    """Setup does not wait for GET /api/types, and the catalog is there once the read has answered."""
+    entry = await _setup(hass, aioclient_mock, options=PIPELINE)
+    assert entry.runtime_data.connected is True
+    assert entry.runtime_data.catalog
 
 
 async def test_older_firmware_keeps_commands_on_http(hass, aioclient_mock, moonlight_ws) -> None:
@@ -169,3 +223,79 @@ async def test_a_dropped_socket_marks_entities_unavailable(hass, aioclient_mock,
     await hass.async_block_till_done()
     assert hass.states.get("light.mm_abcd_control_light").state == "unavailable"
     assert hass.states.get("binary_sensor.mm_abcd_connected").state == "off"
+
+
+
+async def test_a_document_answering_an_older_subscription_keeps_the_pages_it_did_not_name(
+    hass, aioclient_mock, moonlight_ws
+) -> None:
+    """Effects is turned on after the socket subscribed.
+
+    The Control-only document answers that older frame, so Effects and its rows stay.
+    """
+    entry = await _setup(hass, aioclient_mock)
+    coordinator = entry.runtime_data
+    registry = er.async_get(hass)
+    hass.config_entries.async_update_entry(entry, options={"show_effects": True})
+    coordinator.async_set_updated_data(coordinator.data)
+    await hass.async_block_till_done()
+    speed = registry.async_get_entity_id("number", DOMAIN, f"{MAC}_Pulse_speed")
+    assert speed is not None
+    moonlight_ws.feed(_named_pages("Control"))
+    await hass.async_block_till_done()
+    assert "Effects" in coordinator.data.modules
+    speed_id = f"{MAC}_Pulse_speed"
+    assert registry.async_get_entity_id("number", DOMAIN, speed_id) == speed
+    assert hass.states.get(speed).state == "60.0"
+
+
+async def test_side_nav_devices_carry_the_instance_name(hass, aioclient_mock, moonlight_ws) -> None:
+    """Two MoonLight devices show "<name> Control" and "<name> Effects", so their lights and cards tell apart."""
+    entry = await _setup(hass, aioclient_mock, options=PIPELINE)
+    registry = dr.async_get(hass)
+    for root in ("Control", "Layouts", "Effects", "Drivers", "System"):
+        device = registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_{root}"), entry.entry_id)
+        assert device is not None
+        assert device.name == f"MM-abcd {root}"
+    light = _entity_id(hass, "light", f"{MAC}_light")
+    assert light == "light.mm_abcd_control_light"
+    assert hass.states.get(light).attributes["friendly_name"] == "MM-abcd Control Light"
+
+
+async def test_entity_ids_carry_the_instance_name_once(hass, aioclient_mock, moonlight_ws) -> None:
+    """Every entity id starts with the instance name once, on every platform including the preset pads."""
+    entry = await _setup(hass, aioclient_mock, options=PIPELINE)
+    ids = {row.entity_id for row in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)}
+    assert {
+        "binary_sensor.mm_abcd_connected",
+        "light.mm_abcd_control_light",
+        "select.mm_abcd_control_look",
+        "sensor.mm_abcd_effects_effect_types",
+    } <= ids
+    assert any(entity_id.startswith("button.mm_abcd_control_4_preset_") for entity_id in ids)
+    assert not {entity_id for entity_id in ids if not entity_id.split(".", 1)[1].startswith("mm_abcd_")}
+    assert not {entity_id for entity_id in ids if "mm_abcd_mm_abcd" in entity_id or "mm_abcd_control_mm_abcd" in entity_id}
+
+
+async def test_a_custom_instance_name_leads_every_entity_id(hass, aioclient_mock, moonlight_ws) -> None:
+    """The instance name the user gives the device is the one the ids and friendly names start with."""
+    body = system()
+    body["name"] = "Desk"
+    await _setup(hass, aioclient_mock, system_body=body, options=PIPELINE)
+    assert _entity_id(hass, "light", f"{MAC}_light") == "light.desk_control_light"
+    assert _entity_id(hass, "binary_sensor", f"{MAC}_connected") == "binary_sensor.desk_connected"
+    assert hass.states.get("light.desk_control_light").attributes["friendly_name"] == "Desk Control Light"
+
+
+async def test_a_renamed_instance_renames_its_side_nav_devices(hass, aioclient_mock, moonlight_ws) -> None:
+    """A device the user has not renamed takes the instance name when the document carries a new one."""
+    entry = await _setup(hass, aioclient_mock, options=PIPELINE)
+    coordinator = entry.runtime_data
+    coordinator.data.system["name"] = "Desk"
+    coordinator.async_ensure_devices()
+    registry = dr.async_get(hass)
+    endpoint = registry.async_get_device_by_identifier((DOMAIN, MAC), entry.entry_id)
+    assert endpoint.name == "Desk"
+    control = registry.async_get_child_device_by_identifier((DOMAIN, f"{MAC}_Control"), entry.entry_id)
+    assert control.name == "Desk Control"
+    assert control.name_by_user is None

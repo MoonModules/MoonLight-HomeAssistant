@@ -8,17 +8,22 @@ A pad's unique id is the preset slot, so a renamed look keeps the same entity.
 
 from __future__ import annotations
 
+from functools import partial
+
 from homeassistant.components.button import ButtonEntity
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import MoonLightConfigEntry, MoonLightCoordinator
 from .entity import (
     MoonLightEntity,
-    async_drop_entity,
-    async_setup_control_platform,
+    Wanted,
+    WantedEntity,
+    async_setup_synced_platform,
+    control_entities,
     home_assistant_error,
+    object_id_for,
 )
 from .exceptions import MoonLightError
 from .models import Control, Look, preset_name
@@ -28,37 +33,26 @@ PARALLEL_UPDATES = 1
 _CONTROL = "Control"
 
 
+def _provide(coordinator: MoonLightCoordinator) -> Wanted:
+    """A button per button control, and one pad per filled effect slot while Control exists."""
+    wanted = control_entities(coordinator, "button", MoonLightButton)
+    if coordinator.module(_CONTROL) is not None:
+        for look in coordinator.data.looks:
+            wanted[MoonLightPadButton.unique_id_for(coordinator.mac, look.slot)] = WantedEntity(
+                module=_CONTROL,
+                build=partial(MoonLightPadButton, coordinator, look.slot),
+                original_name=preset_name(look.slot, look.name),
+            )
+    return wanted
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: MoonLightConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up a button for every button control, and one per filled effect pad."""
-    coordinator = entry.runtime_data
-    pads: dict[int, MoonLightPadButton] = {}
-
-    @callback
-    def _sync_pads() -> None:
-        if coordinator.module(_CONTROL) is None:
-            for slot in list(pads):
-                async_drop_entity(hass, pads.pop(slot))
-            return
-        wanted = {look.slot for look in coordinator.data.looks}
-        for slot in [slot for slot in pads if slot not in wanted]:
-            async_drop_entity(hass, pads.pop(slot))
-        added: list[MoonLightPadButton] = []
-        for slot in sorted(wanted):
-            if slot in pads:
-                continue
-            entity = MoonLightPadButton(coordinator, slot)
-            pads[slot] = entity
-            added.append(entity)
-        if added:
-            async_add_entities(added)
-
-    entry.async_on_unload(coordinator.async_add_listener(_sync_pads))
-    _sync_pads()
-    await async_setup_control_platform("button", MoonLightButton)(hass, entry, async_add_entities)
+    await async_setup_synced_platform("button", _provide)(hass, entry, async_add_entities)
 
 
 class MoonLightButton(MoonLightEntity, ButtonEntity):
@@ -83,9 +77,18 @@ class MoonLightPadButton(CoordinatorEntity[MoonLightCoordinator], ButtonEntity):
         """Bind the button to one preset slot on the Control device."""
         super().__init__(coordinator)
         self._slot = slot
-        # `{mac}_pad_{slot}`. The Pro card collects pads by the `moonlight` attribute and `slot`.
-        self._attr_unique_id = f"{coordinator.mac}_pad_{slot}"
+        self._attr_unique_id = self.unique_id_for(coordinator.mac, slot)
         self._attr_device_info = coordinator.async_device_info(_CONTROL)
+
+    @property
+    def suggested_object_id(self) -> str:
+        """The entity id is `<device name> <pad name>`, see `object_id_for`."""
+        return object_id_for(self._attr_device_info, self.name)
+
+    @staticmethod
+    def unique_id_for(mac: str, slot: int) -> str:
+        """`{mac}_pad_{slot}`. The Pro card collects pads by the `moonlight` attribute and `slot`."""
+        return f"{mac}_pad_{slot}"
 
     def _look(self) -> Look | None:
         for look in self.coordinator.data.looks:

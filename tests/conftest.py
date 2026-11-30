@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from custom_components.moonlight.client import MoonLightClient
+from custom_components.moonlight.config_flow import PAGE_KEYS, PAGES
 from custom_components.moonlight.const import MOONLIGHT_API_VERSION
 
 from .fake_ws import FakeWebSocket
@@ -235,6 +236,15 @@ def types() -> dict[str, Any]:
             {"name": "RainbowEffect", "displayName": "Rainbow", "role": "effect"},
             {"name": "MirrorModifier", "displayName": "Mirror", "role": "modifier"},
         ]
+    }
+
+
+def as_form(options: dict[str, Any]) -> dict[str, Any]:
+    """The options form as Home Assistant's frontend submits it: the pages nested in their section."""
+    return {
+        "lite_mode": options.get("lite_mode", "auto"),
+        "expert_mode": options.get("expert_mode", False),
+        PAGES: {key: options.get(key, False) for key in PAGE_KEYS},
     }
 
 
