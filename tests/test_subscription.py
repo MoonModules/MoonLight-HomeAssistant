@@ -95,3 +95,6 @@ def test_lite_is_read_from_the_device_unless_the_option_says() -> None:
     assert is_lite({"lite_mode": "off"}, board) is False
     assert is_lite({"lite_mode": "on"}, computer) is True
     assert is_lite({}, {"freeHeap": 80000}) is True
+    # Firmware from 7.1.0 names the fields with their unit.
+    assert is_lite({}, {"freeInternalBytes": 95192, "freeHeapBytes": 95192}) is True
+    assert is_lite({}, {"freeInternalBytes": 0, "freeHeapBytes": 0}) is False

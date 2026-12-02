@@ -385,14 +385,18 @@ def nav_roots(modules: dict[str, Module]) -> list[Module]:
 def is_lite(options: Mapping[str, Any], system: Mapping[str, Any]) -> bool:
     """True when Lite mode applies: the option says on, or says auto and the device reports internal RAM.
 
-    A computer or a container reports 0 for `freeInternal` and `freeHeap`. A board reports its free bytes.
+    A computer or a container reports 0 for `freeInternalBytes` and `freeHeapBytes`. A board reports its free bytes.
+    Firmware before 7.1.0 names them `freeInternal` and `freeHeap`.
     """
     mode = options.get(CONF_LITE_MODE, LITE_AUTO)
     if mode != LITE_AUTO:
         return mode == LITE_ON
     return any(
         isinstance(value, int) and not isinstance(value, bool) and value > 0
-        for value in (system.get("freeInternal"), system.get("freeHeap"))
+        for value in (
+            system.get("freeInternalBytes", system.get("freeInternal")),
+            system.get("freeHeapBytes", system.get("freeHeap")),
+        )
     )
 
 
