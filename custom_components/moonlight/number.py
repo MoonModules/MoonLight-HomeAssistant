@@ -38,7 +38,7 @@ class MoonLightNumber(MoonLightEntity, NumberEntity):
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        """A later document can switch a slider to a box."""
+        """A later document can switch a slider to a box, or change its unit."""
         control = self.control
         if control is not None:
             self._apply_mode(control)
@@ -47,6 +47,8 @@ class MoonLightNumber(MoonLightEntity, NumberEntity):
     def _apply_mode(self, control: Control) -> None:
         box = control.number_field or control.type == "pin"
         self._attr_mode = NumberMode.BOX if box else NumberMode.SLIDER
+        # The unit the device draws after the field, such as ms or Hz. Firmware before it sends none.
+        self._attr_native_unit_of_measurement = control.unit
 
     @property
     def native_min_value(self) -> float:

@@ -86,6 +86,7 @@ _VOLATILE_MODULES = {
 _VOLATILE_CONTROLS = {
     "fps",
     "tickTimeUs",
+    "tickTime",
     "uptime",
     "renderWait",
     "cpu",
@@ -123,7 +124,13 @@ def expected_lingering_timers() -> bool:
 
 
 def _health(doc: dict[str, Any]) -> dict[str, Any]:
-    return {key: doc.get(key) for key in ("fps", "tickTimeUs", "freeHeap", "maxBlock")}
+    # Firmware from 7.1.0 names the byte fields with their unit, freeHeapBytes, and older firmware without.
+    return {
+        "fps": doc.get("fps"),
+        "tickTimeUs": doc.get("tickTimeUs"),
+        "freeHeap": doc.get("freeHeapBytes", doc.get("freeHeap")),
+        "maxBlock": doc.get("maxBlockBytes", doc.get("maxBlock")),
+    }
 
 
 def _same(platform: str, expected: Any, state: str) -> bool:

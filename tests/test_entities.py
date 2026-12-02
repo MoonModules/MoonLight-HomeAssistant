@@ -135,6 +135,21 @@ async def test_a_patch_moves_the_number(hass, aioclient_mock, moonlight_ws) -> N
     assert hass.states.get(speed).state == "12.0"
 
 
+async def test_a_number_carries_the_unit_the_device_declares(hass, aioclient_mock) -> None:
+    """A control's unit becomes the number's unit of measurement; a control without one has none."""
+    body = state()
+    for module in body["modules"]:
+        if module["name"] == "System":
+            module["controls"].append(
+                {"name": "debounce", "type": "uint8", "value": 30, "min": 1, "max": 200, "unit": "ms"}
+            )
+    await _setup(hass, aioclient_mock, state_body=body, options=PIPELINE)
+    debounce = _entity_id(hass, "number", f"{MAC}_System_debounce")
+    assert hass.states.get(debounce).attributes["unit_of_measurement"] == "ms"
+    speed = _entity_id(hass, "number", f"{MAC}_Pulse_speed")
+    assert "unit_of_measurement" not in hass.states.get(speed).attributes
+
+
 async def test_factory_reset_is_disabled_until_expert_mode(hass, aioclient_mock, moonlight_ws) -> None:
     """The button starts disabled, and the write is refused until Expert mode is on."""
     body = state()
