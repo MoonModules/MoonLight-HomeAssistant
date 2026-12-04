@@ -17,8 +17,10 @@ HTTPS_PORT: Final = 443
 # True when the address the user entered was https or wss. Absent on an older entry, which stays on http.
 CONF_TLS: Final = "tls"
 
-# How long one HTTP call may take. A live WebSocket is the steady state; this bounds connect and a command.
+# How long one HTTP call may take, including the body. A catalogue read on a board uses most of this.
 REQUEST_TIMEOUT: Final = 10
+# How long TCP may spend connecting. An offline host fails here and setup raises ConfigEntryNotReady.
+CONNECT_TIMEOUT: Final = 3
 
 # aiohttp pings at this interval. Current firmware answers. v6.0.0 ignores the ping and the socket would drop, so that generation connects without a heartbeat.
 HEARTBEAT_SECONDS: Final = 20.0

@@ -8,16 +8,19 @@ which returns the device's refusal. The socket does not answer a write.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 from urllib.parse import quote
 
 import aiohttp
 
-from .const import REQUEST_TIMEOUT, WEBSOCKET_MAX_BYTES
+from .const import CONNECT_TIMEOUT, REQUEST_TIMEOUT, WEBSOCKET_MAX_BYTES
 from .exceptions import MoonLightCommandError, MoonLightConnectionError, MoonLightResponseError
 
 _COMMAND_STATUS = frozenset({400, 404, 409, 413})
+# `sock_connect` ends a host that never accepts TCP. `total` still covers a slow body.
+_TIMEOUT = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT, sock_connect=CONNECT_TIMEOUT)
 
 
 def host_for_url(host: str) -> str:
@@ -56,7 +59,7 @@ class MoonLightClient:
                 method,
                 url,
                 json=body,
-                timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
+                timeout=_TIMEOUT,
             ) as response:
                 text = await response.text()
                 status = response.status
@@ -152,15 +155,20 @@ class MoonLightClient:
         await self._async_request("POST", path)
 
     async def ws_connect(self, *, heartbeat: float | None) -> aiohttp.ClientWebSocketResponse:
-        """Open `/ws`. `heartbeat` is set only when this firmware answers a ping."""
+        """Open `/ws`. `heartbeat` is set only when this firmware answers a ping.
+
+        The `timeout` argument of `ws_connect` is the close timer. The shared session
+        would otherwise allow 30 seconds to connect and five minutes overall. The limit
+        around the call is the same 10 seconds as an HTTP call.
+        """
         try:
             scheme = "wss" if self.tls else "ws"
-            return await self._session.ws_connect(
-                f"{scheme}://{host_for_url(self.host)}:{self.port}/ws",
-                heartbeat=heartbeat,
-                timeout=REQUEST_TIMEOUT,
-                max_msg_size=WEBSOCKET_MAX_BYTES,
-            )
+            async with asyncio.timeout(REQUEST_TIMEOUT):
+                return await self._session.ws_connect(
+                    f"{scheme}://{host_for_url(self.host)}:{self.port}/ws",
+                    heartbeat=heartbeat,
+                    max_msg_size=WEBSOCKET_MAX_BYTES,
+                )
         except TimeoutError as err:
             raise MoonLightConnectionError(
                 f"WebSocket to {self.host}:{self.port} did not open within {REQUEST_TIMEOUT} seconds"

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import socket
+from collections.abc import Iterator
+from contextlib import contextmanager
 from copy import deepcopy
 from typing import Any
 
@@ -18,6 +21,35 @@ pytest_plugins = "pytest_homeassistant_custom_component"
 MAC = "aa:bb:cc:dd:ee:ff"
 HOST = "192.0.2.10"
 PORT = 80
+
+
+@contextmanager
+def silent_port() -> Iterator[int]:
+    """A local port that never completes another TCP handshake.
+
+    The listen queue is filled and left unaccepted, so the kernel drops further
+    SYNs. A client waits until its own connect timeout.
+    """
+    server = socket.socket()
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+    held: list[socket.socket] = []
+    try:
+        for _ in range(32):
+            client = socket.socket()
+            client.setblocking(False)
+            try:
+                client.connect(("127.0.0.1", port))
+            except BlockingIOError:
+                pass
+            held.append(client)
+        yield port
+    finally:
+        for client in held:
+            client.close()
+        server.close()
 
 
 def mock_control(aioclient_mock) -> None:

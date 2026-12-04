@@ -1,20 +1,24 @@
 """Setup, the socket, and the side-nav devices."""
 
+import asyncio
 import hashlib
+import time
 from pathlib import Path
 from types import MappingProxyType
 
 import aiohttp
+import pytest
 from custom_components.moonlight import _async_register_cards
-from custom_components.moonlight.const import DOMAIN, HEARTBEAT_SECONDS
+from custom_components.moonlight.const import CONNECT_TIMEOUT, DOMAIN, HEARTBEAT_SECONDS
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, UrlManager
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from .conftest import HOST, MAC, PORT, mock_device, state, system
+from .conftest import HOST, MAC, PORT, mock_device, silent_port, state, system
 
 # The pages past Control. Tests that read those devices pass this as options.
 PIPELINE = {
@@ -202,6 +206,36 @@ async def test_setup_is_not_ready_when_the_host_is_down(hass, aioclient_mock) ->
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_HOST: HOST, CONF_PORT: PORT}, unique_id=MAC)
     entry.add_to_hass(hass)
     assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_a_silent_host_releases_startup(hass, socket_enabled) -> None:
+    """A host that never completes TCP leaves setup within the connect limit.
+
+    Home Assistant waits for this call before startup finishes. The listen queue
+    on `silent_port` drops the handshake, which is the offline host.
+    """
+    limit = CONNECT_TIMEOUT + 2
+    with silent_port() as port:
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={CONF_HOST: "127.0.0.1", CONF_PORT: port},
+            unique_id=MAC,
+        )
+        entry.add_to_hass(hass)
+        started = time.monotonic()
+        try:
+            ready = await asyncio.wait_for(
+                hass.config_entries.async_setup(entry.entry_id),
+                timeout=limit,
+            )
+        except TimeoutError:
+            pytest.fail(f"setup still running after {limit} seconds")
+        elapsed = time.monotonic() - started
+    assert ready is False
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert elapsed >= CONNECT_TIMEOUT - 0.5
+    assert elapsed < limit
     await hass.async_block_till_done()
 
 
