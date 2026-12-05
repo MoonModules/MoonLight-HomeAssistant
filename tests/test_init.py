@@ -2,14 +2,18 @@
 
 import asyncio
 import hashlib
+import json
 import time
 from pathlib import Path
 from types import MappingProxyType
 
 import aiohttp
-import pytest
+from aiohttp import WSMsgType
+from aiohttp.http_websocket import WSMessage
 from custom_components.moonlight import _async_register_cards
+from custom_components.moonlight.client import MoonLightClient
 from custom_components.moonlight.const import CONNECT_TIMEOUT, DOMAIN, HEARTBEAT_SECONDS
+from custom_components.moonlight.exceptions import MoonLightConnectionError
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, UrlManager
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT
@@ -18,7 +22,11 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from .conftest import HOST, MAC, PORT, mock_device, silent_port, state, system
+from .conftest import HOST, MAC, PORT, mock_device, settle_entry, silent_port, state, system
+
+# One offline device holds TCP for CONNECT_TIMEOUT seconds, then raises ConfigEntryNotReady.
+# Four devices are set up together, so the wait is one connect, not four.
+_ATTEMPT_LIMIT = CONNECT_TIMEOUT + 2
 
 # The pages past Control. Tests that read those devices pass this as options.
 PIPELINE = {
@@ -44,7 +52,7 @@ async def _setup(hass, aioclient_mock, system_body=None, state_body=None, option
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+    await settle_entry(hass, entry)
     return entry
 
 
@@ -197,25 +205,20 @@ async def test_older_firmware_keeps_commands_on_http(hass, aioclient_mock, moonl
     assert {"module": "Pulse", "control": "speed", "value": 40} in posted
 
 
-async def test_setup_is_not_ready_when_the_host_is_down(hass, aioclient_mock) -> None:
-    """A host that does not answer leaves the entry to be retried."""
-    aioclient_mock.get(
-        f"http://{HOST}:{PORT}/api/system",
-        exc=aiohttp.ClientConnectionError("refused"),
-    )
-    entry = MockConfigEntry(domain=DOMAIN, data={CONF_HOST: HOST, CONF_PORT: PORT}, unique_id=MAC)
-    entry.add_to_hass(hass)
-    assert not await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+async def test_a_silent_host_yields_and_retries_later(hass, socket_enabled) -> None:
+    """One offline host fails the connect, and another task runs during that wait.
 
-
-async def test_a_silent_host_releases_startup(hass, socket_enabled) -> None:
-    """A host that never completes TCP leaves setup within the connect limit.
-
-    Home Assistant waits for this call before startup finishes. The listen queue
-    on `silent_port` drops the handshake, which is the offline host.
+    The listen queue on `silent_port` drops the handshake. Setup ends in `SETUP_RETRY`
+    after the connect limit. A task scheduled beside it has to finish first, which fails
+    if the connect busy-loops.
     """
-    limit = CONNECT_TIMEOUT + 2
+    progressed = asyncio.Event()
+
+    async def other() -> None:
+        await asyncio.sleep(0.05)
+        progressed.set()
+
+    hass.async_create_task(other())
     with silent_port() as port:
         entry = MockConfigEntry(
             domain=DOMAIN,
@@ -224,19 +227,102 @@ async def test_a_silent_host_releases_startup(hass, socket_enabled) -> None:
         )
         entry.add_to_hass(hass)
         started = time.monotonic()
-        try:
-            ready = await asyncio.wait_for(
-                hass.config_entries.async_setup(entry.entry_id),
-                timeout=limit,
-            )
-        except TimeoutError:
-            pytest.fail(f"setup still running after {limit} seconds")
+        ready = await asyncio.wait_for(
+            hass.config_entries.async_setup(entry.entry_id),
+            timeout=_ATTEMPT_LIMIT,
+        )
         elapsed = time.monotonic() - started
+    assert progressed.is_set()
     assert ready is False
     assert entry.state is ConfigEntryState.SETUP_RETRY
     assert elapsed >= CONNECT_TIMEOUT - 0.5
-    assert elapsed < limit
+    assert elapsed < _ATTEMPT_LIMIT
+
+
+async def test_several_silent_hosts_wait_once(hass, socket_enabled) -> None:
+    """Four offline devices cost one connect, because Home Assistant sets them up together."""
+    entries = []
+    with silent_port() as first, silent_port() as second, silent_port() as third, silent_port() as fourth:
+        for index, port in enumerate((first, second, third, fourth)):
+            entry = MockConfigEntry(
+                domain=DOMAIN,
+                data={CONF_HOST: "127.0.0.1", CONF_PORT: port},
+                unique_id=f"aa:bb:cc:dd:ee:{index:02x}",
+            )
+            entry.add_to_hass(hass)
+            entries.append(entry)
+        started = time.monotonic()
+        ready = await asyncio.wait_for(
+            asyncio.gather(*(hass.config_entries.async_setup(entry.entry_id) for entry in entries)),
+            timeout=_ATTEMPT_LIMIT,
+        )
+        elapsed = time.monotonic() - started
+    assert ready == [False, False, False, False]
+    assert [entry.state for entry in entries] == [ConfigEntryState.SETUP_RETRY] * 4
+    assert elapsed >= CONNECT_TIMEOUT - 0.5
+    assert elapsed < _ATTEMPT_LIMIT
+
+
+async def test_an_offline_host_is_not_tried_again_immediately(hass, monkeypatch) -> None:
+    """A refused connection is one attempt. Home Assistant's next try is not within 0.3 seconds."""
+    calls = 0
+
+    async def refuse(self) -> None:
+        nonlocal calls
+        calls += 1
+        raise MoonLightConnectionError("refused")
+
+    monkeypatch.setattr(MoonLightClient, "async_get_system", refuse)
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_HOST: HOST, CONF_PORT: PORT}, unique_id=MAC)
+    entry.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
+    await asyncio.sleep(0.3)
+    assert calls == 1
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_an_offline_reload_keeps_the_registry_rows(hass, aioclient_mock) -> None:
+    """A start while the host is down does not load the platforms, so the saved rows stay."""
+    entry = await _setup(hass, aioclient_mock)
+    light = _entity_id(hass, "light", f"{MAC}_light")
+    assert light is not None
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        f"http://{HOST}:{PORT}/api/system",
+        exc=aiohttp.ClientConnectionError("refused"),
+    )
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert er.async_get(hass).async_get(light) is not None
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_a_burst_of_unknown_patches_asks_for_the_tree_once(hass, aioclient_mock, moonlight_ws) -> None:
+    """Twenty patches for a missing control send one resync. A command, and a later patch, each send another."""
+    entry = await _setup(hass, aioclient_mock)
+    moonlight_ws.sent.clear()
+    message = WSMessage(
+        WSMsgType.TEXT,
+        json.dumps({"patch": [{"path": "Missing/speed", "value": 1}]}),
+        None,
+    )
+    coordinator = entry.runtime_data
+    for _ in range(20):
+        await coordinator._async_handle(coordinator._ws, message)
+    resyncs = [item for item in moonlight_ws.sent if isinstance(item, dict) and "resync" in item]
+    assert len(resyncs) == 1
+    # A command's refresh is not held back by that limit.
+    await coordinator.async_refresh_tree()
+    resyncs = [item for item in moonlight_ws.sent if isinstance(item, dict) and "resync" in item]
+    assert len(resyncs) == 2
+    # Once the second has passed, a new unknown patch asks again.
+    coordinator._resync_not_before = 0
+    await coordinator._async_handle(coordinator._ws, message)
+    resyncs = [item for item in moonlight_ws.sent if isinstance(item, dict) and "resync" in item]
+    assert len(resyncs) == 3
 
 
 async def test_unload_closes_the_socket(hass, aioclient_mock, moonlight_ws) -> None:

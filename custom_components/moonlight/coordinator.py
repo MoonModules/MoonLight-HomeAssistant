@@ -1,8 +1,12 @@
 """One MoonLight device: the tree, the socket, and the commands.
 
-`async_config_entry_first_refresh` reads the tree over HTTP. A background task then holds
-`/ws` open. Patches update the same data object the entities read. A dropped socket marks
-the entities unavailable and reconnects. The delay doubles from one second to thirty.
+Setup awaits one read of the tree, the same way WLED does. The read yields, so other
+tasks run. A host that does not answer raises `ConfigEntryNotReady`. During startup
+Home Assistant does not try that entry again until startup has finished, and then at
+5, 10, 20, 40 and 80 seconds. After the tree is loaded a background task holds `/ws`
+open. A dropped socket marks the entities unavailable and reconnects. That delay doubles
+from one second to thirty. Patches update the same data object the entities read. A
+patch for an unknown control asks for the tree at most once a second.
 
 A command is checked locally, then sent with `POST /api/control`. That call returns the
 device's refusal. The socket accepts the same object and does not answer it, so a frame
@@ -39,6 +43,7 @@ from .const import (
     MANUFACTURER,
     PRESET_CONTROL,
     PRESET_MODULE,
+    RESYNC_MIN_SECONDS,
     RETRY_MAX_SECONDS,
     RETRY_MIN_SECONDS,
     SECTION_OPTIONS,
@@ -93,19 +98,24 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
 
     def __init__(self, hass: HomeAssistant, entry: MoonLightConfigEntry) -> None:
         """Build the client from the config entry. The socket starts after the first read."""
-        super().__init__(hass, _LOGGER, name=DOMAIN, update_interval=None)
+        super().__init__(hass, _LOGGER, config_entry=entry, name=DOMAIN, update_interval=None)
         self.config_entry = entry
         self.host: str = entry.data[CONF_HOST]
         self.port: int = entry.data[CONF_PORT]
         self.tls: bool = entry.data.get(CONF_TLS) is True
         self.client = MoonLightClient(async_get_clientsession(hass), self.host, self.port, tls=self.tls)
         self.mac = ""
+        # False until the first tree is published. Platforms do not add or remove entities before then.
+        self.ready = False
+        self.data = MoonLightData(system={}, modules={}, controls={}, looks=())
         self._ws: Any = None
         self._stop = asyncio.Event()
         self._reported_drop = False
         self._resync_id = 0
         self._task: asyncio.Task[None] | None = None
         self._retry_delay = RETRY_MIN_SECONDS
+        # The next time an unknown patch may ask for the tree. A burst collapses to one request.
+        self._resync_not_before = 0.0
         self.endpoint_device_id: str | None = None
         # v7.0.0 and later apply {"module","control","value"} on the socket. Older firmware ignores that frame and applies {"ps": slot} instead.
         self._commands_on_socket = False
@@ -125,7 +135,7 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
         self.defaults: dict[str, dict[str, Any]] = {}
 
     async def _async_update_data(self) -> MoonLightData:
-        """Read identity and the tree. A failure here is retried by Home Assistant."""
+        """Read identity and the tree. A failure becomes `ConfigEntryNotReady`."""
         try:
             system = await self.client.async_get_system()
             state = await self.client.async_get_state()
@@ -147,6 +157,7 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
                 ctype,
             )
         self.mac = dr.format_mac(system["mac"])
+        self.ready = True
         return MoonLightData(
             system=system,
             modules=modules,
@@ -157,7 +168,7 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
         )
 
     def async_start(self) -> None:
-        """Open the WebSocket and keep it open until unload."""
+        """Hold the socket open. Called only after the tree has been read."""
         if self.hass.is_stopping:
             return
         self._task = self.config_entry.async_create_background_task(
@@ -633,13 +644,23 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
             return
         if "patch" in payload:
             if apply_patch(self.data, payload.get("patch")):
-                _LOGGER.info(
-                    "MoonLight at %s:%s sent a patch for a control that is not in the tree. "
-                    "Asking for the tree again.",
-                    self.host,
-                    self.port,
-                )
-                await self.async_refresh_tree()
+                now = time.monotonic()
+                if now < self._resync_not_before:
+                    _LOGGER.debug(
+                        "MoonLight at %s:%s sent another patch for a control that is not in the tree. "
+                        "The tree was already requested.",
+                        self.host,
+                        self.port,
+                    )
+                else:
+                    self._resync_not_before = now + RESYNC_MIN_SECONDS
+                    _LOGGER.info(
+                        "MoonLight at %s:%s sent a patch for a control that is not in the tree. "
+                        "Asking for the tree again.",
+                        self.host,
+                        self.port,
+                    )
+                    await self.async_refresh_tree()
             else:
                 self._apply_held()
                 self.async_set_updated_data(self.data)

@@ -19,7 +19,7 @@ CONF_TLS: Final = "tls"
 
 # How long one HTTP call may take, including the body. A catalogue read on a board uses most of this.
 REQUEST_TIMEOUT: Final = 10
-# How long TCP may spend connecting. An offline host fails here and setup raises ConfigEntryNotReady.
+# How long TCP may spend connecting. The attempt yields. A host that never accepts fails here.
 CONNECT_TIMEOUT: Final = 3
 
 # aiohttp pings at this interval. Current firmware answers. v6.0.0 ignores the ping and the socket would drop, so that generation connects without a heartbeat.
@@ -46,9 +46,11 @@ LITE_OFF: Final = "off"
 # Firmware HttpServerModule::kFrameBacklogMax is 8192 bytes: two such frames in one tick close the socket with 1006.
 LITE_EXCLUDED_PAGES: Final = frozenset({"System", "Devices"})
 
-# Reconnect delay doubles from this floor up to the ceiling.
+# Reconnect delay doubles from this floor up to the ceiling. The task sleeps; it does not poll.
 RETRY_MIN_SECONDS: Final = 1.0
 RETRY_MAX_SECONDS: Final = 30.0
+# A patch for an unknown control asks for the tree at most this often. A burst of those patches is one request.
+RESYNC_MIN_SECONDS: Final = 1.0
 
 # GET /api/state is the whole interface schema. A large tree is well under this; the cap is so a runaway frame fails visibly.
 WEBSOCKET_MAX_BYTES: Final = 8 * 1024 * 1024

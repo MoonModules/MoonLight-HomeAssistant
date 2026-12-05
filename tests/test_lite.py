@@ -9,7 +9,7 @@ from custom_components.moonlight.models import is_lite
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from .conftest import HOST, MAC, PORT, state, system
+from .conftest import HOST, MAC, PORT, settle_entry, state, system
 from .test_init import PIPELINE, _setup
 
 BOARD = {"freeInternal": 95192, "freeHeap": 95192}
@@ -132,5 +132,5 @@ async def _setup_without_stubs(hass):
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_HOST: HOST, CONF_PORT: PORT}, unique_id=MAC)
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+    await settle_entry(hass, entry)
     return entry

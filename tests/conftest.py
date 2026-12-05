@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import socket
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -50,6 +51,24 @@ def silent_port() -> Iterator[int]:
         for client in held:
             client.close()
         server.close()
+
+
+async def settle_entry(hass, entry) -> None:
+    """Wait until the background read has published a tree and the socket is up.
+
+    `async_setup_entry` returns before the device answers. A test that mocked the
+    device calls this. A test that startup must not wait for the device does not.
+    """
+    coordinator = entry.runtime_data
+    for _ in range(50):
+        await hass.async_block_till_done()
+        if coordinator.ready and coordinator.connected:
+            task = coordinator._catalog_task
+            if task is None or task.done():
+                await hass.async_block_till_done()
+                return
+        await asyncio.sleep(0)
+    raise AssertionError(f"MoonLight at {coordinator.host} did not publish a tree")
 
 
 def mock_control(aioclient_mock) -> None:
