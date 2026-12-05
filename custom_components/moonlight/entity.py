@@ -256,6 +256,10 @@ def async_setup_synced_platform(
 
         @callback
         def _sync() -> None:
+            # The tree is still unread. Removing rows here would delete the user's entities
+            # on every start while the device is offline.
+            if not coordinator.ready:
+                return
             wanted = provide(coordinator)
             for row in er.async_entries_for_config_entry(registry, entry.entry_id):
                 if row.domain != platform:
