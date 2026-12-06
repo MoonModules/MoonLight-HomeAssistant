@@ -1,10 +1,15 @@
 # MoonLight for Home Assistant
 
-A Home Assistant integration for [MoonLight](https://github.com/MoonModules/MoonLight). It speaks MoonLight's HTTP API and WebSocket, and lays the device out the way the MoonLight web interface does.
+A Home Assistant integration for [MoonLight](https://github.com/MoonModules/MoonLight). It speaks MoonLight's HTTP API and WebSocket, and presents a user experience consistent with MoonLight's  web interface.
 
-One config entry is one MoonLight endpoint. The endpoint is a device, named as the status bar names it. Each side-nav device is named `<instance> <Module>`, for example `MM-abcd Control`, so two MoonLight instances tell apart. Control is shown on its own. The other side-nav pages stay hidden until the integration options turn them on: the light pipeline (Layouts, Effects, Drivers), then the device pages (System, File Manager, Network, Devices, Services, Firmware). System includes factory reset and the settings that can take the device off the network. A root the nav does not name waits for Other modules. Lite mode, on by default for a board and off for a computer or a container, leaves out System and Devices and keeps to eight modules, so a board with little RAM keeps its socket open. The Lite mode option sets it to On or Off. A nested card is not its own device. Its controls are entities on the side-nav device, and the entity name is the path of cards: on Effects, Pulse's speed is `Layer · Pulse · Speed`. On the Control desk, a slot is named by its bank, its channel and what it drives: `2 Encoder 2 · Font`. A slot that drives a nested card names that card: `3 Fader 2 · Pulse Speed`. Home Assistant sorts a device page by name, so those banks stay in the order the card draws: switches, encoders, faders, then the preset pads.
+One config entry is one MoonLight endpoint. The endpoint is a device of type 'status bar'. Each side-nav device is named `<instance> <Module>`, for example `MM-abcd Control`, to allow MoonLight instances to differentiated. Control is shown on its own. The other side-nav pages stay hidden unless integration options turn them on. If enabled they are grouped and shown as in the Moonlight UI:
 
-## What you can control
+- the light pipeline (Layouts, Effects, Driver)
+- the device pages (System, File Manager, Network, Devices, Services, Firmware)
+-  System includes factory reset and the settings that control the network configuraton. 
+
+
+## What you can control within Home Assistant
 
 | Web UI | Home Assistant |
 |---|---|
@@ -13,13 +18,14 @@ One config entry is one MoonLight endpoint. The endpoint is a device, named as t
 | Control on the card | Switch, number, select, text, button or sensor, from the control's type |
 | Desk `switch1`, `fader1`, `encoder1` | The Light on the Control device: power, brightness, palette |
 | Control presets that are effect looks | The Look select on Control, and one button per pad |
-| Enabled toggle on a card | An Enabled switch on that card's path. On Control it turns that module on or off, and it does not turn the lights off |
+| Enabled toggle on a card 
+
+
+
+| An Enabled switch on that card's path. On Control it turns that module on or off, and it does not turn the lights off |
 | Status line | A diagnostic sensor |
 | WebSocket dot | The Connected sensor on the endpoint |
 
-A control the firmware marks expert or developer is created and left disabled, as the web interface hides it until that mode. Enable it from the device page.
-
-Factory reset and formatting the SD card take two steps. Turn on Expert mode in the integration options. Then enable the button on the device page. Until both are done, the press is refused, including from an action.
 
 ## Install
 
@@ -46,6 +52,21 @@ Setup reads `GET /api/system` and `GET /api/state`. The MAC and the firmware ver
 
 A dropped socket marks the entities unavailable and reconnects. The delay doubles from 1 second to 30 seconds. The Connected sensor reads off while the socket is down, and it stays available so the off state is visible. The same checks the device makes are applied before the POST, and the phrases match that route: `value out of range`, `value malformed`, `control is read-only`.
 
+
+## MoonLight & Entities
+
+Moonlight Passwords are not entities. The API returns them obfuscated, and a text field would write that obfuscation back. 
+Lists other than effects are not entities. A list is edited on the device. An unknown control type is skipped and logged once, so a newer firmware does not stop the integration loading.
+
+A preset which defines drivers or layouts is not a control. Applying it would rewire pins or geometry
+
+## What is not an entity
+
+Passwords are not entities. The API returns them obfuscated, and a text field would write that obfuscation back. Lists other than effect looks are not entities. A list is edited on the device. An unknown control type is skipped and logged once, so a newer firmware does not stop the integration loading.
+
+A preset whose role is drivers or layouts is not a look. Applying it would rewire pins or geometry, and is beyond the scope of this integration.
+
+
 ## Errors
 
 - The host did not answer. The address or the port is wrong, or the device is off.
@@ -53,15 +74,9 @@ A dropped socket marks the entities unavailable and reconnects. The delay double
 - A refused control shows the device's reason.
 - While the WebSocket is down, the entities are unavailable.
 
-## What is not an entity
-
-Passwords are not entities. The API returns them obfuscated, and a text field would write that obfuscation back. Lists other than effect looks are not entities. A list is edited on the device. An unknown control type is skipped and logged once, so a newer firmware does not stop the integration loading.
-
-A preset whose role is drivers or layouts is not a look. Applying it would rewire pins or geometry.
-
 ## Cards
 
-The integration registers three Lovelace cards. The visual editor lists MoonLight lights only, one for each device. Basic and Pro read the Control device of that light. Effects reads the Effects device of the same MoonLight. How a card matches an entity is in [docs/integration.md](docs/integration.md).
+The integration registers three Lovelace cards. The visual editor lists MoonLight lights only, one for each device. Basic and Pro read the Control modul of that light. Effects reads the Effects device of the same MoonLight. How a card matches an entity is in [docs/integration.md](docs/integration.md).
 
 Basic, `custom:moonlight-basic-card`, is power, a brightness slider, the palette list and the effect looks.
 
