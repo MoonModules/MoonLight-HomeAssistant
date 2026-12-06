@@ -57,14 +57,14 @@ async def _async_register_cards(hass: HomeAssistant) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: MoonLightConfigEntry) -> bool:
-    """Read the tree, register the devices, and open the WebSocket.
+    """Read the tree once, then register the devices and open the socket.
 
-    `async_config_entry_first_refresh` raises `ConfigEntryNotReady` when the host does not
-    answer, and Home Assistant retries the entry.
+    The read is the same wait WLED uses. It yields, so other tasks run. A host that does
+    not answer raises `ConfigEntryNotReady`. Home Assistant retries that after startup.
     """
     coordinator = MoonLightCoordinator(hass, entry)
-    await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
+    await coordinator.async_config_entry_first_refresh()
     coordinator.async_ensure_devices()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     coordinator.async_prune_devices()

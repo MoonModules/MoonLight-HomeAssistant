@@ -10,7 +10,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from .conftest import HOST, MAC, PORT, as_form, mock_device, state, system
+from .conftest import HOST, MAC, PORT, as_form, mock_device, settle_entry, state, system
 
 
 async def test_user_creates_an_entry(hass, aioclient_mock) -> None:
@@ -255,7 +255,7 @@ async def _setup_entry(hass, aioclient_mock, system_body, state_body):
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_HOST: HOST, CONF_PORT: PORT}, unique_id=MAC)
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+    await settle_entry(hass, entry)
     return entry
 
 

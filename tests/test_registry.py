@@ -14,7 +14,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from .conftest import HOST, MAC, PORT, as_form, mock_device, state, system
+from .conftest import HOST, MAC, PORT, as_form, mock_device, settle_entry, state, system
 from .fake_ws import FakeWebSocket
 from .test_init import PIPELINE, _setup
 
@@ -78,7 +78,7 @@ async def _setup_second(
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+    await settle_entry(hass, entry)
     return entry
 
 
@@ -592,7 +592,7 @@ async def test_grid_pad_slots_and_truncated_subscriptions_keep_entities(
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+    await settle_entry(hass, entry)
 
     registry = er.async_get(hass)
     pad5 = _entity_id(hass, "button", f"{MAC}_pad_5")

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import socket
+from collections.abc import Iterator
+from contextlib import contextmanager
 from copy import deepcopy
 from typing import Any
 
@@ -18,6 +22,53 @@ pytest_plugins = "pytest_homeassistant_custom_component"
 MAC = "aa:bb:cc:dd:ee:ff"
 HOST = "192.0.2.10"
 PORT = 80
+
+
+@contextmanager
+def silent_port() -> Iterator[int]:
+    """A local port that never completes another TCP handshake.
+
+    The listen queue is filled and left unaccepted, so the kernel drops further
+    SYNs. A client waits until its own connect timeout.
+    """
+    server = socket.socket()
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+    held: list[socket.socket] = []
+    try:
+        for _ in range(32):
+            client = socket.socket()
+            client.setblocking(False)
+            try:
+                client.connect(("127.0.0.1", port))
+            except BlockingIOError:
+                pass
+            held.append(client)
+        yield port
+    finally:
+        for client in held:
+            client.close()
+        server.close()
+
+
+async def settle_entry(hass, entry) -> None:
+    """Wait until the background read has published a tree and the socket is up.
+
+    `async_setup_entry` returns before the device answers. A test that mocked the
+    device calls this. A test that startup must not wait for the device does not.
+    """
+    coordinator = entry.runtime_data
+    for _ in range(50):
+        await hass.async_block_till_done()
+        if coordinator.ready and coordinator.connected:
+            task = coordinator._catalog_task
+            if task is None or task.done():
+                await hass.async_block_till_done()
+                return
+        await asyncio.sleep(0)
+    raise AssertionError(f"MoonLight at {coordinator.host} did not publish a tree")
 
 
 def mock_control(aioclient_mock) -> None:
