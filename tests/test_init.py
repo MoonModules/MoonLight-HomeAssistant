@@ -13,6 +13,11 @@ from aiohttp.http_websocket import WSMessage
 from custom_components.moonlight import _async_register_cards
 from custom_components.moonlight.client import MoonLightClient
 from custom_components.moonlight.const import CONNECT_TIMEOUT, DOMAIN, HEARTBEAT_SECONDS
+from custom_components.moonlight.coordinator import (
+    _device_identifiers,
+    _device_is_child,
+    _device_kwargs,
+)
 from custom_components.moonlight.exceptions import MoonLightConnectionError
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, UrlManager
 from homeassistant.config_entries import ConfigEntryState
@@ -298,6 +303,30 @@ async def test_an_offline_reload_keeps_the_registry_rows(hass, aioclient_mock) -
     await hass.async_block_till_done()
     assert er.async_get(hass).async_get(light) is not None
     assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+def test_device_info_is_read_by_attribute() -> None:
+    """2026.12 reports a deprecated mapping by walking the stack. That walk is the hot path."""
+
+    class Device:
+        identifiers = {("moonlight", "aa:bb")}
+
+        def as_dict(self) -> dict[str, object]:
+            return {"identifiers": self.identifiers}
+
+        def __contains__(self, key: object) -> bool:
+            raise AssertionError(key)
+
+        def __getitem__(self, key: str) -> object:
+            raise AssertionError(key)
+
+    class Child(Device):
+        parent_device_id = "parent"
+
+    assert _device_identifiers(Device()) == {("moonlight", "aa:bb")}
+    assert _device_is_child(Device()) is False
+    assert _device_is_child(Child()) is True
+    assert _device_kwargs(Device()) == {"identifiers": {("moonlight", "aa:bb")}}
 
 
 async def test_a_burst_of_unknown_patches_asks_for_the_tree_once(hass, aioclient_mock, moonlight_ws) -> None:

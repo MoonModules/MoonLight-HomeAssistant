@@ -464,9 +464,9 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
         """The registry id of the device a module's entities sit on, or None before that device exists."""
         info = self.async_device_info(module_name)
         registry = dr.async_get(self.hass)
-        identifier = next(iter(info["identifiers"]))
+        identifier = next(iter(_device_identifiers(info)))
         entry_id = self.config_entry.entry_id
-        if "parent_device_id" in info:
+        if _device_is_child(info):
             device = registry.async_get_child_device_by_identifier(identifier, entry_id)
         else:
             device = registry.async_get_device_by_identifier(identifier, entry_id)
@@ -821,8 +821,27 @@ class MoonLightCoordinator(DataUpdateCoordinator[MoonLightData]):
         return self.config_entry.title or self.host
 
 
-def _device_kwargs(info: DeviceInfo) -> dict[str, Any]:
+def _device_identifiers(info: DeviceInfo | ChildDeviceInfo) -> set[tuple[str, str]]:
+    """The identifiers field. A dataclass is read by attribute, which is what 2026.12 requires."""
+    if isinstance(info, dict):
+        return info["identifiers"]
+    return info.identifiers
+
+
+def _device_is_child(info: DeviceInfo | ChildDeviceInfo) -> bool:
+    """True for a side-nav device. Membership on the mapping reports a deprecation on 2026.12."""
+    if isinstance(info, dict):
+        return "parent_device_id" in info
+    parent = getattr(info, "parent_device_id", None)
+    undefined = getattr(dr, "Undefined", None)
+    return parent is not None and parent is not undefined
+
+
+def _device_kwargs(info: DeviceInfo | ChildDeviceInfo) -> dict[str, Any]:
     """`async_get_or_create` takes the device fields as keyword arguments."""
+    as_dict = getattr(info, "as_dict", None)
+    if callable(as_dict):
+        return as_dict()
     return dict(info)
 
 

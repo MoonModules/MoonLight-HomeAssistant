@@ -7,7 +7,7 @@ A control the device removes is removed here too.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -36,13 +36,16 @@ from .models import Control, card_path, entity_name, is_destructive
 _MODE_USER = 0
 
 
-def object_id_for(device_info: Mapping[str, Any], name: str) -> str:
+def object_id_for(device_info: Any, name: str) -> str:
     """`<device name> <entity name>` as the suggested entity id.
 
     Home Assistant prefixes a child device's parent name to a generated entity id. The instance name
     already leads the device name, so the suggestion carries it once and the prefix never doubles.
     """
-    return f"{device_info['name']} {name}"
+    device_name = getattr(device_info, "name", None)
+    if not isinstance(device_name, str):
+        device_name = device_info["name"]
+    return f"{device_name} {name}"
 
 
 def _with_suggested_ids[E: Entity](platform: str, entities: list[E]) -> list[E]:
